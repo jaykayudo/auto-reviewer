@@ -36,3 +36,41 @@ make dev                      # backend on :8000, web on :3000
 ```
 
 Other targets: `make backend`, `make web`, `make test`, `make lint`, `make format`.
+
+## Use the MCP server as an addon
+
+The tools the app's agents use are also available to any MCP client (Claude Code, Claude Desktop, …). Standalone, the server runs in the **addon** profile: all tools, including clone/checkout and `post_review` / `post_issue_comment`, acting as the active account from Settings (or `AUTO_REVIEWER_ACCOUNT`). Drafts it creates show up in the web app's history.
+
+**Claude Code** (stdio):
+
+```bash
+claude mcp add auto-reviewer -- uv --directory "/absolute/path/to/auto_reviewer/backend" run python -m app.mcp_server
+```
+
+or over HTTP while `make backend` is running:
+
+```bash
+claude mcp add --transport http auto-reviewer http://localhost:8000/mcp
+```
+
+**Claude Desktop** (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "auto-reviewer": {
+      "command": "uv",
+      "args": ["--directory", "/absolute/path/to/auto_reviewer/backend", "run", "python", "-m", "app.mcp_server"]
+    }
+  }
+}
+```
+
+| Env var | Meaning |
+|---|---|
+| `AUTO_REVIEWER_PROFILE` | `addon` (default): every tool. `app`: read-only + submit only (used for the app's own agent runs) |
+| `AUTO_REVIEWER_ACCOUNT` | GitHub username to act as; defaults to the active account. Its token is read from `.env` |
+| `AUTO_REVIEWER_RUN_ID` | Set by the app to link a submitted draft to an agent run |
+| `AUTO_REVIEWER_AGENT` | Label recorded on drafts, e.g. `acp:claude-code` |
+
+The HTTP endpoint only accepts `localhost` / `127.0.0.1` hosts and origins (DNS-rebinding protection), since it can publish to GitHub.
