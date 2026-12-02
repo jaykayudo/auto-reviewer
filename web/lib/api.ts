@@ -4,6 +4,7 @@
 import { API_URL } from "@/lib/config";
 import type {
   AccountStatus,
+  AgentTestResult,
   AppSettings,
   Health,
   IssueCommentEntry,
@@ -91,6 +92,7 @@ export const api = {
     get: () => request<AppSettings>("GET", "/api/settings"),
     update: (patch: Partial<AppSettings>) => request<AppSettings>("PUT", "/api/settings", patch),
     health: () => request<Health>("GET", "/api/settings/health"),
+    testAgent: () => request<AgentTestResult>("POST", "/api/settings/test-agent"),
   },
   projects: {
     list: () => request<ProjectInfo[]>("GET", "/api/projects"),

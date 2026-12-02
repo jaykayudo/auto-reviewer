@@ -35,6 +35,15 @@ export interface Health {
   api: { provider: ApiProvider; model: string; env_key: string; key_found: boolean };
 }
 
+export interface AgentTestResult {
+  ok: boolean;
+  mode: AgentMode;
+  agent: string;
+  summary: string;
+  details: string[];
+  duration_ms: number;
+}
+
 export interface ProjectInfo {
   slug: string;
   owner: string;

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.agents.base import AgentError
+from app.agents.health import AgentTestResult, check_agent
 from app.agents.registry import acp_command, provider_key_status
 from app.api.deps import get_workspace
 from app.core.models import AcpAgent, AgentMode, ApiProvider, AppSettings
@@ -53,6 +54,13 @@ def get_settings(ws: Workspace = Depends(get_workspace)) -> AppSettings:
 @router.put("")
 def update_settings(body: SettingsPatch, ws: Workspace = Depends(get_workspace)) -> AppSettings:
     return ws.store.update_settings(**body.model_dump(exclude_unset=True))
+
+
+@router.post("/test-agent")
+async def test_configured_agent(ws: Workspace = Depends(get_workspace)) -> AgentTestResult:
+    """Check the configured agent works. ACP: start it and open a session (no prompt,
+    nothing billed). API key: one tiny model request (a few tokens)."""
+    return await check_agent(ws, ws.store.get_settings())
 
 
 @router.get("/health")

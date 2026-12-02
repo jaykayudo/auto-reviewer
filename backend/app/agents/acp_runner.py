@@ -23,6 +23,7 @@ import signal
 import sys
 from collections import deque
 from collections.abc import Awaitable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -208,6 +209,84 @@ class ACPRunner:
             _kill_group(pid)  # nothing the agent started may outlive the run
 
 
+@dataclass
+class ProbeResult:
+    agent_name: str | None
+    agent_version: str | None
+    protocol: int
+    native_system_prompt: bool
+    auth_methods: list[str]
+    session_ok: bool
+    error: str | None = None
+
+
+async def probe_agent(runner: "ACPRunner", timeout_s: float = 120) -> ProbeResult:
+    """Start the agent (with the read-only gate), initialize and open a session in an
+    empty folder, then stop it. No prompt is sent, so nothing is billed. The first
+    run may take a while: npx downloads the adapter."""
+    workdir = runner.ws.store.path.parent / "acp"
+    empty = workdir / "probe"
+    empty.mkdir(parents=True, exist_ok=True)
+    hardening = hardening_for(runner.agent, workdir)
+    launch = runner._launch(hardening)
+    stderr: deque[str] = deque(maxlen=STDERR_LINES)
+    pid: int | None = None
+
+    async def discard(_: object) -> None:
+        return None
+
+    client = AcpClient(Emitter("probe", discard), empty)
+    try:
+        async with asyncio.timeout(timeout_s):
+            async with spawn_agent_process(
+                client,
+                launch[0],
+                *launch[1:],
+                env=_agent_env({**hardening.env, **(runner.extra_env or {})}),
+                cwd=workdir,
+                transport_kwargs={"limit": STDIO_LIMIT},
+            ) as (conn, proc):
+                pid = proc.pid
+                drain = asyncio.create_task(_drain(proc.stderr, stderr))
+                try:
+                    session = _Session(conn, proc, None, None, client, runner, stderr)
+                    init: InitializeResponse = await session.call(_initialize(conn))
+                    caps = init.agent_capabilities
+                    result = ProbeResult(
+                        agent_name=init.agent_info.name if init.agent_info else None,
+                        agent_version=init.agent_info.version if init.agent_info else None,
+                        protocol=init.protocol_version,
+                        native_system_prompt=bool(
+                            caps
+                            and caps.session_capabilities
+                            and caps.session_capabilities.system_prompt
+                        ),
+                        auth_methods=[
+                            getattr(m, "name", None) or getattr(m, "id", "?")
+                            for m in init.auth_methods or []
+                        ],
+                        session_ok=False,
+                    )
+                    try:
+                        await session.call(
+                            conn.new_session(
+                                cwd=str(empty), mcp_servers=[], **hardening.session_meta
+                            )
+                        )
+                        result.session_ok = True
+                    except RequestError as e:
+                        result.error = _session_error(e, init)
+                    return result
+                finally:
+                    drain.cancel()
+    except TimeoutError as e:
+        raise AgentError(f"The agent didn't respond within {int(timeout_s)}s") from e
+    except RequestError as e:
+        raise AgentError(f"ACP agent error: {e}{_tail(stderr)}") from e
+    finally:
+        _kill_group(pid)
+
+
 async def _drain(stream: asyncio.StreamReader | None, sink: deque[str]) -> None:
     """Read the agent's stderr continuously (an unread pipe would eventually block
     the agent) and keep the last lines for error messages."""
@@ -215,6 +294,18 @@ async def _drain(stream: asyncio.StreamReader | None, sink: deque[str]) -> None:
         return
     while line := await stream.readline():
         sink.append(line.decode(errors="replace").rstrip())
+
+
+def _initialize(conn) -> Awaitable[InitializeResponse]:
+    """The initialize request: read-only file access, no terminal."""
+    return conn.initialize(
+        protocol_version=PROTOCOL_VERSION,
+        client_capabilities=ClientCapabilities(
+            fs=FileSystemCapabilities(read_text_file=True, write_text_file=False),
+            terminal=False,
+        ),
+        client_info=Implementation(name="auto-reviewer", version="0.1.0"),
+    )
 
 
 def _tail(stderr: deque[str]) -> str:
@@ -277,16 +368,7 @@ class _Session:
         )
 
     async def run(self, session_meta: dict[str, Any]) -> AgentResult:
-        init: InitializeResponse = await self.call(
-            self.conn.initialize(
-                protocol_version=PROTOCOL_VERSION,
-                client_capabilities=ClientCapabilities(
-                    fs=FileSystemCapabilities(read_text_file=True, write_text_file=False),
-                    terminal=False,
-                ),
-                client_info=Implementation(name="auto-reviewer", version="0.1.0"),
-            )
-        )
+        init: InitializeResponse = await self.call(_initialize(self.conn))
         caps = init.agent_capabilities
         native_system = bool(
             caps and caps.session_capabilities and caps.session_capabilities.system_prompt

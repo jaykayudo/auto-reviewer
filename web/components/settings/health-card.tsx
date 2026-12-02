@@ -1,10 +1,13 @@
 "use client";
 
-import { CircleCheckIcon, CircleXIcon, RefreshCwIcon } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { CircleCheckIcon, CircleXIcon, FlaskConicalIcon, LoaderCircleIcon, RefreshCwIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAccounts, useHealth } from "@/hooks/queries";
+import { api } from "@/lib/api";
+import type { AgentTestResult } from "@/lib/types";
 
 function Check({ ok, children }: { ok: boolean; children: React.ReactNode }) {
   const Icon = ok ? CircleCheckIcon : CircleXIcon;
@@ -16,8 +19,39 @@ function Check({ ok, children }: { ok: boolean; children: React.ReactNode }) {
   );
 }
 
+function TestResult({ result }: { result: AgentTestResult }) {
+  return (
+    <div
+      role="status"
+      className={
+        result.ok
+          ? "rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm"
+          : "rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm"
+      }
+    >
+      <p className="flex items-start gap-2 font-medium">
+        {result.ok ? (
+          <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden />
+        ) : (
+          <CircleXIcon className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+        )}
+        <span className="whitespace-pre-wrap">{result.summary}</span>
+      </p>
+      {result.details.length > 0 && (
+        <ul className="mt-1.5 space-y-0.5 pl-6 text-xs text-muted-foreground">
+          {result.details.map((d) => (
+            <li key={d}>{d}</li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-1.5 pl-6 text-xs text-muted-foreground">{(result.duration_ms / 1000).toFixed(1)}s</p>
+    </div>
+  );
+}
+
 export function HealthCard() {
   const { data: health, error, refetch, isFetching } = useHealth();
+  const test = useMutation({ mutationFn: api.settings.testAgent });
   const { data: accounts } = useAccounts();
   const active = accounts?.find((a) => a.active);
 
@@ -84,6 +118,20 @@ export function HealthCard() {
             </Check>
           </ul>
         )}
+
+        <div className="mt-4 space-y-2 border-t pt-4">
+          <Button variant="outline" size="sm" onClick={() => test.mutate()} disabled={test.isPending || !health}>
+            {test.isPending ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <FlaskConicalIcon aria-hidden />}
+            {test.isPending ? "Testing…" : "Test agent"}
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            {health?.mode === "api"
+              ? "Sends one tiny request to the model (a few tokens)."
+              : "Starts the agent and opens a session; nothing is sent to the model. The first run can take a minute while npx downloads it."}
+          </p>
+          {test.error && <p className="text-sm text-destructive">{test.error.message}</p>}
+          {test.data && <TestResult result={test.data} />}
+        </div>
       </CardContent>
     </Card>
   );
