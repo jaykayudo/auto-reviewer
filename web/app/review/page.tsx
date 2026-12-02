@@ -1,13 +1,12 @@
-import { GitPullRequestIcon } from "lucide-react";
+import { Suspense } from "react";
 
-import { EmptyTab } from "@/components/empty-tab";
+import { ReviewHome } from "@/components/review/review-home";
 
 export default function ReviewPage() {
+  // ReviewHome reads ?run= (useSearchParams), so it needs a Suspense boundary.
   return (
-    <EmptyTab
-      icon={GitPullRequestIcon}
-      title="Review a pull request"
-      text="Paste a pull request link to get a general review and inline comments you can edit and send to GitHub. The link box arrives in the next phase."
-    />
+    <Suspense>
+      <ReviewHome />
+    </Suspense>
   );
 }

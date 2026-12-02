@@ -68,6 +68,18 @@ export interface ReviewPatch {
   }[];
 }
 
+export interface SnippetLine {
+  kind: "+" | "-" | " ";
+  old: number | null;
+  new: number | null;
+  text: string;
+}
+
+export interface Snippets {
+  available: boolean;
+  snippets: Record<string, SnippetLine[]>;
+}
+
 export const api = {
   accounts: {
     list: (verify = false) => request<AccountStatus[]>("GET", `/api/accounts${qs({ verify: verify || undefined })}`),
@@ -90,6 +102,7 @@ export const api = {
     start: (url: string, instructions?: string) =>
       request<{ run_id: string }>("POST", "/api/reviews", { url, instructions }),
     update: (id: string, patch: ReviewPatch) => request<ReviewDetail>("PUT", `/api/reviews/${id}`, patch),
+    snippets: (id: string) => request<Snippets>("GET", `/api/reviews/${id}/snippets`),
     publish: (id: string, event?: ReviewEvent) =>
       request<{
         url: string;

@@ -113,3 +113,13 @@ export function useActiveRuns(kind: "review" | "issue") {
     refetchInterval: (q) => (q.state.data?.length ? 2000 : 10000),
   });
 }
+
+// ── a single review ──────────────────────────────────────────────────────────
+
+export function useReview(id: string) {
+  return useAppQuery({ queryKey: ["review", id], queryFn: () => api.reviews.get(id) });
+}
+
+export function useReviewSnippets(id: string) {
+  return useAppQuery({ queryKey: ["review", id, "snippets"], queryFn: () => api.reviews.snippets(id), staleTime: Infinity });
+}
