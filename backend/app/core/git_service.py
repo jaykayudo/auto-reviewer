@@ -199,7 +199,15 @@ class GitService:
     def diff(self, path: Path, base: str, head: str = "HEAD", context: int = 3) -> str:
         """Unified diff of ``head`` against its merge base with ``base`` (three-dot)."""
         return self.run(
-            ["diff", "--no-color", "--no-ext-diff", "-M", f"-U{context}", f"{base}...{head}"],
+            [
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "-M",
+                f"-U{context}",
+                f"{base}...{head}",
+            ],
             cwd=path,
         )
 
