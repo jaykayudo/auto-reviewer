@@ -63,6 +63,11 @@ class FileSlice:
     truncated: bool
 
 
+def pr_ref(number: int) -> str:
+    """Local remote-tracking ref a PR head is fetched into."""
+    return f"refs/remotes/origin/pr/{number}"
+
+
 class GitService:
     def __init__(self, projects_dir: Path, *, remote_base: str = "https://github.com") -> None:
         self.projects_dir = projects_dir
@@ -164,7 +169,7 @@ class GitService:
     def checkout_pr(self, path: Path, number: int, token: str | None = None) -> str:
         """Fetch ``pull/{n}/head`` into ``origin/pr/{n}`` and check out branch ``pr/{n}``.
         Returns the checked-out head SHA."""
-        remote_ref = f"refs/remotes/origin/pr/{number}"
+        remote_ref = pr_ref(number)
         self.run(
             ["fetch", "origin", "--no-tags", f"+refs/pull/{number}/head:{remote_ref}"],
             cwd=path,
@@ -184,6 +189,11 @@ class GitService:
     def head_sha(self, path: Path) -> str:
         return self.run(["rev-parse", "HEAD"], cwd=path).strip()
 
+    def ref_sha(self, path: Path, ref: str) -> str | None:
+        """SHA a ref points to, or None if the ref doesn't exist."""
+        out = self.run(["rev-parse", "--verify", "--quiet", ref], cwd=path, ok_codes=(0, 1))
+        return out.strip() or None
+
     # ── diff ───────────────────────────────────────────────────────────────────
 
     def diff(self, path: Path, base: str, head: str = "HEAD", context: int = 3) -> str:
@@ -194,8 +204,13 @@ class GitService:
         )
 
     def pr_diff(self, path: Path, base_branch: str, number: int, token: str | None = None) -> str:
+        """Fetch the latest base branch, then diff the fetched PR ref against it."""
         self.fetch_branch(path, base_branch, token)
-        return self.diff(path, f"origin/{base_branch}", f"refs/remotes/origin/pr/{number}")
+        return self.local_pr_diff(path, base_branch, number)
+
+    def local_pr_diff(self, path: Path, base_branch: str, number: int) -> str:
+        """Diff using refs already present locally (no network)."""
+        return self.diff(path, f"origin/{base_branch}", pr_ref(number))
 
     # ── read-only repo inspection ──────────────────────────────────────────────
 

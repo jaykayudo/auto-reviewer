@@ -17,6 +17,8 @@ from app.core.utils import utc_now
 
 ItemStatus = Literal["draft", "published", "failed"]
 AgentMode = Literal["acp", "api"]
+# "mcp": the draft came from an external MCP client using the server as an addon
+AgentKind = Literal["acp", "api", "mcp"]
 AcpAgent = Literal["claude-code", "codex", "gemini", "custom"]
 ApiProvider = Literal["anthropic", "openai", "openrouter", "google"]
 ReviewEvent = Literal["COMMENT", "APPROVE", "REQUEST_CHANGES"]
@@ -113,7 +115,7 @@ class PRInfo(BaseModel):
 
 
 class AgentInfo(BaseModel):
-    mode: AgentMode
+    mode: AgentKind
     name: str  # ACP agent key or API provider
     model: str | None = None
     usage: dict | None = None
