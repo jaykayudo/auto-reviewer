@@ -1,4 +1,4 @@
-.PHONY: install dev backend web mcp test lint format
+.PHONY: install dev backend web mcp test test-network lint format
 
 BACKEND_PORT ?= 8000
 
@@ -25,6 +25,10 @@ mcp:
 
 test:
 	cd backend && uv run pytest
+
+# Real-GitHub smoke test (clone + checkout + diff). Override with SMOKE_PR_URL=...
+test-network:
+	cd backend && RUN_NETWORK_TESTS=1 uv run pytest tests/test_network_smoke.py -s
 
 lint:
 	cd backend && uv run ruff check . && uv run ruff format --check .
