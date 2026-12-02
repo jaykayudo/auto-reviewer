@@ -8,7 +8,8 @@ from app.agents.prompts import render
 from app.core.accounts import resolve_token
 from app.core.diff_parser import parse_diff
 from app.core.drafts import load_review_draft, update_review_draft
-from app.core.github_client import GitHubClient
+from app.core.git_service import GitError
+from app.core.github_client import GitHubClient, GitHubError
 from app.core.linked_issues import MAX_ISSUE_BODY_CHARS, find_linked_issues, issue_label
 from app.core.models import LinkedIssue, Project, ReviewEntry
 from app.core.url_parser import parse_pr_url
@@ -16,6 +17,8 @@ from app.core.utils import utc_now
 from app.core.workspace import Workspace
 from app.runs.events import Emitter
 from app.workflows.common import (
+    explain_git_error,
+    explain_github_error,
     git_call,
     WorkflowError,
     neutralize_tag,
@@ -56,9 +59,13 @@ async def _review(
 
     async with step(emit, "metadata", "Fetch pull request") as info:
         ref = parse_pr_url(pr_url)
-        async with GitHubClient(token) as gh:
-            pull = await gh.get_pull(ref.owner, ref.repo, ref.number)
-            linked = await find_linked_issues(gh, ref.owner, ref.repo, ref.number, pull.body)
+        what = f"{ref.owner}/{ref.repo}#{ref.number}"
+        try:
+            async with GitHubClient(token) as gh:
+                pull = await gh.get_pull(ref.owner, ref.repo, ref.number)
+                linked = await find_linked_issues(gh, ref.owner, ref.repo, ref.number, pull.body)
+        except GitHubError as e:
+            raise explain_github_error(e, what, account) from e
         info.update(
             title=pull.title,
             author=pull.author,
@@ -72,7 +79,10 @@ async def _review(
 
     async with repo_lock(ref.slug):
         async with step(emit, "sync", "Clone or update repository") as info:
-            sync = await git_call(ws.git.clone_or_sync, ref.owner, ref.repo, token)
+            try:
+                sync = await git_call(ws.git.clone_or_sync, ref.owner, ref.repo, token)
+            except GitError as e:
+                raise explain_git_error(e, f"{ref.owner}/{ref.repo}", account) from e
             ws.store.upsert_project(
                 ref.slug,
                 Project(
@@ -86,7 +96,10 @@ async def _review(
             info["cloned"] = sync.cloned
 
         async with step(emit, "checkout", f"Check out PR #{ref.number}") as info:
-            head_sha = await git_call(ws.git.checkout_pr, sync.path, ref.number, token)
+            try:
+                head_sha = await git_call(ws.git.checkout_pr, sync.path, ref.number, token)
+            except GitError as e:
+                raise explain_git_error(e, what, account) from e
             info["head_sha"] = head_sha
             if head_sha != pull.head_sha:
                 info["note"] = "the PR head moved while preparing; reviewing the fetched commit"

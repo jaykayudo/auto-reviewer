@@ -10,7 +10,9 @@ from typing import Any
 import anyio.to_thread
 
 from app.agents.base import AgentRunner
-from app.core.git_service import GitCancelledError, cancel_scope
+from app.core.accounts import resolve_token
+from app.core.git_service import GitCancelledError, GitError, cancel_scope
+from app.core.github_client import GitHubError
 from app.core.models import HistoryEntry
 from app.core.workspace import Workspace
 from app.runs.events import Emitter
@@ -96,3 +98,42 @@ async def git_call[T](fn: Callable[..., T], *args: object) -> T:
             event.set()
             raise
 
+
+def _access_hint(account: str | None) -> str:
+    if account:
+        return f" If it's private, check that @{account}'s token can access it."
+    return " If it's private, add a GitHub account whose token can access it (Settings)."
+
+
+def explain_github_error(e: GitHubError, what: str, account: str | None) -> WorkflowError:
+    """A GitHub API failure, explained in terms the user can act on."""
+    if e.status == 404:
+        return WorkflowError(f"GitHub can't find {what}.{_access_hint(account)}")
+    if e.status == 401:
+        key = resolve_token(account).expected_key if account else "the token"
+        return WorkflowError(
+            f"GitHub rejected @{account}'s token; it may be expired or revoked. "
+            f"Update {key} in .env."
+        )
+    if e.rate_limited:
+        when = f" It resets at {e.reset_at:%H:%M} UTC." if e.reset_at else ""
+        more = "" if account else " Adding a GitHub account raises the limit."
+        return WorkflowError(f"GitHub's API rate limit was reached.{when}{more}")
+    return WorkflowError(f"GitHub API error {e.status}: {e.message}")
+
+
+_GIT_AUTH_HINTS = (
+    "could not read username",
+    "authentication failed",
+    "repository not found",
+    "terminal prompts disabled",
+    "returned error: 401",
+    "returned error: 403",
+)
+
+
+def explain_git_error(e: GitError, what: str, account: str | None) -> WorkflowError:
+    stderr = e.stderr.strip()
+    if any(h in stderr.lower() for h in _GIT_AUTH_HINTS):
+        return WorkflowError(f"Git couldn't access {what}.{_access_hint(account)}")
+    return WorkflowError(f"git failed: {stderr or e}")

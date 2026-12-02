@@ -10,6 +10,7 @@ from app.agents.base import AgentRunner, AgentTask
 from app.agents.prompts import render
 from app.core.accounts import resolve_token
 from app.core.drafts import load_issue_comment_draft, update_issue_comment_draft
+from app.core.git_service import GitError
 from app.core.github_client import Comment, GitHubClient, GitHubError, Issue
 from app.core.models import IssueCommentEntry, IssuePrechecks, Project
 from app.core.url_parser import parse_issue_url
@@ -17,8 +18,10 @@ from app.core.utils import utc_now
 from app.core.workspace import Workspace
 from app.runs.events import Emitter
 from app.workflows.common import (
-    git_call,
     WorkflowError,
+    explain_git_error,
+    explain_github_error,
+    git_call,
     neutralize_tag,
     repo_lock,
     resolve_runner,
@@ -114,15 +117,18 @@ async def _issue(
 
     async with step(emit, "metadata", "Fetch issue") as info:
         ref = parse_issue_url(issue_url)
-        async with GitHubClient(token) as gh:
-            issue = await gh.get_issue(ref.owner, ref.repo, ref.number)
-            if issue.is_pull_request:
-                raise WorkflowError("That link is a pull request; use the Review tab instead")
-            comments = await gh.list_issue_comments(ref.owner, ref.repo, ref.number)
-            try:
-                timeline = await gh.list_issue_timeline(ref.owner, ref.repo, ref.number)
-            except GitHubError:
-                timeline = []  # optional context; not worth failing the run
+        try:
+            async with GitHubClient(token) as gh:
+                issue = await gh.get_issue(ref.owner, ref.repo, ref.number)
+                if issue.is_pull_request:
+                    raise WorkflowError("That link is a pull request; use the Review tab instead")
+                comments = await gh.list_issue_comments(ref.owner, ref.repo, ref.number)
+                try:
+                    timeline = await gh.list_issue_timeline(ref.owner, ref.repo, ref.number)
+                except GitHubError:
+                    timeline = []  # optional context; not worth failing the run
+        except GitHubError as e:
+            raise explain_github_error(e, f"{ref.owner}/{ref.repo}#{ref.number}", account) from e
         info.update(title=issue.title, comments=len(comments))
 
     async with step(emit, "prechecks", "Check issue status") as info:
@@ -136,7 +142,10 @@ async def _issue(
 
     async with repo_lock(ref.slug):
         async with step(emit, "sync", "Clone or update repository") as info:
-            sync = await git_call(ws.git.clone_or_sync, ref.owner, ref.repo, token)
+            try:
+                sync = await git_call(ws.git.clone_or_sync, ref.owner, ref.repo, token)
+            except GitError as e:
+                raise explain_git_error(e, f"{ref.owner}/{ref.repo}", account) from e
             ws.store.upsert_project(
                 ref.slug,
                 Project(

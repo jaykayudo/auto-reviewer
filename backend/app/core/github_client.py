@@ -2,7 +2,7 @@
 
 import os
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Self
 
 import httpx
@@ -18,11 +18,19 @@ class ReadOnlyClientError(RuntimeError):
 
 
 class GitHubError(Exception):
-    def __init__(self, status: int, message: str, *, rate_limited: bool = False) -> None:
+    def __init__(
+        self,
+        status: int,
+        message: str,
+        *,
+        rate_limited: bool = False,
+        reset_at: datetime | None = None,
+    ) -> None:
         super().__init__(f"GitHub API {status}: {message}")
         self.status = status
         self.message = message
         self.rate_limited = rate_limited
+        self.reset_at = reset_at  # when a rate limit resets (UTC)
 
 
 # ── Response models (only the fields we use) ──────────────────────────────────
@@ -211,7 +219,9 @@ class GitHubClient:
         rate_limited = res.status_code in (403, 429) and (
             res.headers.get("x-ratelimit-remaining") == "0" or "rate limit" in message.lower()
         )
-        raise GitHubError(res.status_code, message, rate_limited=rate_limited)
+        reset = res.headers.get("x-ratelimit-reset")
+        reset_at = datetime.fromtimestamp(int(reset), UTC) if reset and reset.isdigit() else None
+        raise GitHubError(res.status_code, message, rate_limited=rate_limited, reset_at=reset_at)
 
     async def _get(self, url: str, **params: Any) -> Any:
         return (await self._request("GET", url, params=params or None)).json()

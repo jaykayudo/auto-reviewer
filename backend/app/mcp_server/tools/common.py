@@ -45,7 +45,9 @@ async def in_thread[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
 
 
 def github_error(e: GitHubError) -> ToolError:
-    hint = " (rate limited; try again later)" if e.rate_limited else ""
+    hint = ""
+    if e.rate_limited:
+        hint = " (rate limited" + (f" until {e.reset_at:%H:%M} UTC" if e.reset_at else "") + ")"
     return ToolError(f"GitHub API error {e.status}: {e.message}{hint}")
 
 
@@ -98,3 +100,4 @@ async def load_pr_diff(ctx: ServerContext, pr_url: str) -> LoadedDiff:
     diff_text = await in_thread(ctx.ws.git.local_pr_diff, path, pull.base_ref, ref.number)
     globs = ctx.ws.store.get_settings().diff_exclude_globs
     return LoadedDiff(ref, pull, path, head_sha, parse_diff(diff_text, globs))
+
