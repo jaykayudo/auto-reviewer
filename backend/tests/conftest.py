@@ -136,6 +136,16 @@ def gh(fake_remote: FakeRemote, monkeypatch: pytest.MonkeyPatch) -> Iterator[res
         router.get(f"{API}/repos/acme/widgets/issues/3/timeline", name="timeline").mock(
             return_value=httpx.Response(200, json=[])
         )
+        router.post(f"{API}/graphql", name="graphql").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "repository": {"pullRequest": {"closingIssuesReferences": {"nodes": []}}}
+                    }
+                },
+            )
+        )
         for path in ("pulls/7/reviews", "pulls/7/comments", "issues/7/comments"):
             router.get(f"{API}/repos/acme/widgets/{path}").mock(
                 return_value=httpx.Response(200, json=[])

@@ -128,6 +128,7 @@ async def test_review_prompt_contains_diff_and_metadata(ws: Workspace, gh) -> No
     assert "<pr_description>\nadds helper\n</pr_description>" in prompt
     assert "## Annotated diff" in prompt and "+import sys" in prompt
     assert "`src/util.py` (added, +2 -0)" in prompt
+    assert "## Linked issues" not in prompt  # most PRs have none; the review still runs
 
 
 async def test_review_nudges_once_when_agent_forgets_to_submit(ws: Workspace, gh) -> None:

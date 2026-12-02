@@ -6,6 +6,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from app.core.github_client import Comment, GitHubError
+from app.core.linked_issues import MAX_ISSUE_BODY_CHARS, find_linked_issues
 from app.mcp_server.context import ServerContext
 from app.mcp_server.tools.common import (
     READ_ONLY,
@@ -85,6 +86,29 @@ def register(mcp: MCPServer, ctx: ServerContext) -> None:
             key=lambda c: c.created_at.timestamp() if c.created_at else 0,
         )
         return [_comment(c) for c in items]
+
+    @mcp.tool(annotations=READ_ONLY_REMOTE)
+    async def get_pr_linked_issues(pr_url: str) -> list[dict[str, Any]]:
+        """Issues this PR is linked to (closing keywords, sidebar links, issue URLs in
+        the description), with title and description, so you can check the change
+        against what each issue asks for."""
+        ref = pr(pr_url)
+        pull = await get_pull(ctx, ref)
+        try:
+            async with ctx.github() as gh:
+                issues = await find_linked_issues(gh, ref.owner, ref.repo, ref.number, pull.body)
+        except GitHubError as e:
+            raise github_error(e) from e
+        return [
+            {
+                "ref": f"{i.owner}/{i.repo}#{i.number}",
+                "title": i.title,
+                "state": i.state,
+                "url": i.url,
+                "body": i.body[:MAX_ISSUE_BODY_CHARS],
+            }
+            for i in issues
+        ]
 
     @mcp.tool(annotations=READ_ONLY_REMOTE)
     async def get_issue(issue_url: str) -> dict[str, Any]:

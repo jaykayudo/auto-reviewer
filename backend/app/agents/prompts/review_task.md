@@ -10,6 +10,20 @@ Review this pull request: {{ pr_url }}
 {{ body or "(no description)" }}
 </pr_description>
 
+{% if linked_issues %}
+## Linked issues
+
+This PR is linked to the issue(s) below. Check whether the change actually resolves what each one
+asks for, and point out anything it misses or gets wrong.
+{% for i in linked_issues %}
+<linked_issue ref="{{ i.ref }}" state="{{ i.state }}">
+### {{ i.title }}
+
+{{ i.body or "(no description)" }}{% if i.truncated %}
+… (truncated){% endif %}
+</linked_issue>
+{% endfor %}
+{% endif %}
 ## Changed files
 
 {% for f in files -%}

@@ -48,6 +48,7 @@ APP_TOOL_NAMES = frozenset(
         "git_log",
         "get_pr_metadata",
         "get_pr_existing_comments",
+        "get_pr_linked_issues",
         "get_issue",
         "get_issue_comments",
         "get_contributing_guidelines",

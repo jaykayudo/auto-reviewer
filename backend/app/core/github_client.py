@@ -117,6 +117,29 @@ class Comment(BaseModel):
         )
 
 
+class IssueWithBody(BaseModel):
+    owner: str
+    repo: str
+    number: int
+    title: str
+    body: str
+    state: str
+    url: str
+
+
+_CLOSING_ISSUES_QUERY = """
+query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      closingIssuesReferences(first: 10) {
+        nodes { number title body state url repository { name owner { login } } }
+      }
+    }
+  }
+}
+"""
+
+
 class Repository(BaseModel):
     full_name: str
     default_branch: str
@@ -152,6 +175,12 @@ class GitHubClient:
         self._http = httpx.AsyncClient(base_url=base_url, headers=headers, timeout=timeout)
         self._max_pages = max_pages
         self.read_only = read_only
+        self.authenticated = bool(token)
+        self._graphql_url = (
+            base_url[: -len("/v3")] + "/graphql"
+            if base_url.endswith("/v3")
+            else base_url + "/graphql"
+        )
 
     async def __aenter__(self) -> Self:
         return self
@@ -164,8 +193,10 @@ class GitHubClient:
 
     # ── transport ──────────────────────────────────────────────────────────────
 
-    async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
-        if self.read_only and method != "GET":
+    async def _request(
+        self, method: str, url: str, *, _read: bool = False, **kwargs: Any
+    ) -> httpx.Response:
+        if self.read_only and method != "GET" and not _read:
             raise ReadOnlyClientError(f"Refusing {method} {url}: this GitHub client is read-only")
         res = await self._http.request(method, url, **kwargs)
         if res.is_success:
@@ -240,6 +271,36 @@ class GitHubClient:
             "POST", f"/repos/{owner}/{repo}/pulls/{number}/reviews", json=payload
         )
         return res.json()
+
+    async def get_closing_issues(self, owner: str, repo: str, number: int) -> list[IssueWithBody]:
+        """Issues the PR is linked to close (GraphQL ``closingIssuesReferences``: closing
+        keywords and manual links). Needs a token; GraphQL rejects anonymous calls."""
+        res = await self._request(
+            "POST",
+            self._graphql_url,
+            _read=True,  # a fixed query, never a mutation
+            json={
+                "query": _CLOSING_ISSUES_QUERY,
+                "variables": {"owner": owner, "repo": repo, "number": number},
+            },
+        )
+        payload = res.json()
+        if payload.get("errors"):
+            raise GitHubError(res.status_code, str(payload["errors"])[:300])
+        pr = ((payload.get("data") or {}).get("repository") or {}).get("pullRequest") or {}
+        nodes = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
+        return [
+            IssueWithBody(
+                owner=n["repository"]["owner"]["login"],
+                repo=n["repository"]["name"],
+                number=n["number"],
+                title=n["title"],
+                body=n.get("body") or "",
+                state=n["state"].lower(),
+                url=n["url"],
+            )
+            for n in nodes
+        ]
 
     # ── issues ─────────────────────────────────────────────────────────────────
 

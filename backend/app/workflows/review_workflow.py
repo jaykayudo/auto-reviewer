@@ -11,7 +11,8 @@ from app.core.accounts import resolve_token
 from app.core.diff_parser import parse_diff
 from app.core.drafts import load_review_draft, update_review_draft
 from app.core.github_client import GitHubClient
-from app.core.models import Project, ReviewEntry
+from app.core.linked_issues import MAX_ISSUE_BODY_CHARS, find_linked_issues, issue_label
+from app.core.models import LinkedIssue, Project, ReviewEntry
 from app.core.url_parser import parse_pr_url
 from app.core.utils import utc_now
 from app.core.workspace import Workspace
@@ -58,7 +59,13 @@ async def _review(
         ref = parse_pr_url(pr_url)
         async with GitHubClient(token) as gh:
             pull = await gh.get_pull(ref.owner, ref.repo, ref.number)
-        info.update(title=pull.title, author=pull.author, state=pull.state)
+            linked = await find_linked_issues(gh, ref.owner, ref.repo, ref.number, pull.body)
+        info.update(
+            title=pull.title,
+            author=pull.author,
+            state=pull.state,
+            linked_issues=[f"{issue_label(i, ref.owner, ref.repo)} {i.title}" for i in linked],
+        )
 
     async with step(emit, "agent_setup", "Prepare agent") as info:
         runner = resolve_runner(ws, runner)
@@ -121,6 +128,16 @@ async def _review(
                 diff=parsed.annotated() if size <= settings.review_max_diff_chars else None,
                 diff_chars=size,
                 instructions=instructions,
+                linked_issues=[
+                    {
+                        "ref": issue_label(i, ref.owner, ref.repo),
+                        "title": neutralize_tag(i.title, "linked_issue"),
+                        "state": i.state,
+                        "body": neutralize_tag(i.body[:MAX_ISSUE_BODY_CHARS], "linked_issue"),
+                        "truncated": len(i.body) > MAX_ISSUE_BODY_CHARS,
+                    }
+                    for i in linked
+                ],
             ),
             nudge_prompt=render("review_nudge", pr_url=ref.url),
         )
@@ -133,5 +150,22 @@ async def _review(
         raise WorkflowError("The agent did not submit a review")
     _, doc, _ = load_review_draft(ws, entry.id)
     agent = doc.agent.model_copy(update={"usage": result.usage}) if doc.agent else None
-    update_review_draft(ws, doc.model_copy(update={"instructions": instructions, "agent": agent}))
+    pr = doc.pr.model_copy(
+        update={
+            "linked_issues": [
+                LinkedIssue(
+                    owner=i.owner,
+                    repo=i.repo,
+                    number=i.number,
+                    title=i.title,
+                    state=i.state,
+                    url=i.url,
+                )
+                for i in linked
+            ]
+        }
+    )
+    update_review_draft(
+        ws, doc.model_copy(update={"instructions": instructions, "agent": agent, "pr": pr})
+    )
     return ws.store.get_review(entry.id)

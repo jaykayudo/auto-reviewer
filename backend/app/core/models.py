@@ -102,6 +102,17 @@ class AppData(BaseModel):
 # ── Review document ────────────────────────────────────────────────────────────
 
 
+class LinkedIssue(BaseModel):
+    """An issue the PR links (closing reference or issue URL in its description)."""
+
+    owner: str
+    repo: str
+    number: int
+    title: str = ""
+    state: str = "open"
+    url: str
+
+
 class PRInfo(BaseModel):
     owner: str
     repo: str
@@ -112,6 +123,7 @@ class PRInfo(BaseModel):
     base_ref: str
     head_ref: str
     head_sha: str
+    linked_issues: list[LinkedIssue] = Field(default_factory=list)
 
 
 class AgentInfo(BaseModel):
