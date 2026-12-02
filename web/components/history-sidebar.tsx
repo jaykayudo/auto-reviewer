@@ -145,3 +145,13 @@ export function HistorySidebar({ kind }: { kind: Kind }) {
     </aside>
   );
 }
+
+export function HistorySidebarSkeleton() {
+  return (
+    <aside className="flex h-full w-72 shrink-0 flex-col gap-2 border-r bg-muted/30 p-4" aria-label="History">
+      <div className="h-4 w-20 animate-pulse rounded bg-muted" />
+      <div className="mt-2 h-12 animate-pulse rounded-lg bg-muted" />
+      <div className="h-12 animate-pulse rounded-lg bg-muted" />
+    </aside>
+  );
+}
