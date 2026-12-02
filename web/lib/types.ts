@@ -35,12 +35,15 @@ export interface Health {
   api: { provider: ApiProvider; model: string; env_key: string; key_found: boolean };
 }
 
-export interface Project {
+export interface ProjectInfo {
+  slug: string;
   owner: string;
   repo: string;
-  path: string;
   default_branch: string | null;
   last_synced_at: string | null;
+  cloned: boolean;
+  size_bytes: number | null;
+  busy: boolean;
 }
 
 interface HistoryEntry {

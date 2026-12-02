@@ -307,7 +307,11 @@ async def test_issue_lifecycle(ws: Workspace, gh: respx.Router) -> None:
         assert (await client.get("/api/issues", params={"status": "published"})).json()[0][
             "id"
         ] == comment_id
-        assert (await client.get("/api/projects")).json()["acme_widgets"]["repo"] == "widgets"
+        projects = (await client.get("/api/projects")).json()
+        assert [(p["slug"], p["repo"], p["cloned"]) for p in projects] == [
+            ("acme_widgets", "widgets", True)
+        ]
+        assert projects[0]["size_bytes"] > 0 and projects[0]["busy"] is False
 
 
 # ── run manager streaming ──────────────────────────────────────────────────────
@@ -340,3 +344,29 @@ async def test_run_manager_live_subscription() -> None:
     assert [(i, e.type) for i, e in seen] == [(0, "step.started"), (1, "step.completed")]
     assert run.status == "completed" and run.result_id == "r_1"
     assert not run.subscribers
+
+
+async def test_project_maintenance(ws: Workspace, gh: respx.Router, review_model) -> None:
+    from app.workflows.common import repo_lock
+
+    client, _ = make_client(ws, review_model)
+    async with client:
+        run_id = (await client.post("/api/reviews", json={"url": PR_URL})).json()["run_id"]
+        await wait_run(client, run_id)
+        [p] = (await client.get("/api/projects")).json()
+        assert p["slug"] == "acme_widgets" and p["cloned"]
+
+        gc = (await client.post("/api/projects/acme_widgets/gc")).json()
+        assert gc["after_bytes"] > 0
+
+        async with repo_lock("acme_widgets"):  # a run is using it
+            assert (await client.post("/api/projects/acme_widgets/gc")).status_code == 409
+            assert (await client.delete("/api/projects/acme_widgets")).status_code == 409
+
+        assert (await client.delete("/api/projects/acme_widgets")).status_code == 204
+        assert not (ws.projects_dir / "acme_widgets").exists()
+        assert (await client.get("/api/projects")).json() == []
+        assert len((await client.get("/api/reviews")).json()) == 1  # drafts are kept
+
+        for bad in ("..", "x", "a_..%2Fetc", "nope_missing"):
+            assert (await client.delete(f"/api/projects/{bad}")).status_code in (404, 422)

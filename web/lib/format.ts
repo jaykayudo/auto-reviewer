@@ -23,3 +23,15 @@ export function projectName(slug: string): string {
   const i = slug.indexOf("_");
   return i === -1 ? slug : `${slug.slice(0, i)}/${slug.slice(i + 1)}`;
 }
+
+/** 1536 → "1.5 KB" */
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i++;
+  }
+  return `${value < 10 && i > 0 ? value.toFixed(1) : Math.round(value)} ${units[i]}`;
+}

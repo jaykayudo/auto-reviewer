@@ -9,7 +9,7 @@ import type {
   IssueCommentEntry,
   IssueDetail,
   ItemStatus,
-  Project,
+  ProjectInfo,
   ReviewDetail,
   ReviewEntry,
   ReviewEvent,
@@ -93,7 +93,10 @@ export const api = {
     health: () => request<Health>("GET", "/api/settings/health"),
   },
   projects: {
-    list: () => request<Record<string, Project>>("GET", "/api/projects"),
+    list: () => request<ProjectInfo[]>("GET", "/api/projects"),
+    gc: (slug: string) =>
+      request<{ before_bytes: number; after_bytes: number }>("POST", `/api/projects/${encodeURIComponent(slug)}/gc`),
+    remove: (slug: string) => request<void>("DELETE", `/api/projects/${encodeURIComponent(slug)}`),
   },
   reviews: {
     list: (filters: { project?: string; status?: ItemStatus } = {}) =>

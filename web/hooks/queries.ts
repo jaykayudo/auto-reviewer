@@ -129,3 +129,9 @@ export function useReviewSnippets(id: string) {
 export function useIssueComment(id: string) {
   return useAppQuery({ queryKey: ["issue", id], queryFn: () => api.issues.get(id) });
 }
+
+// ── cloned repositories ──────────────────────────────────────────────────────
+
+export function useProjects() {
+  return useAppQuery({ queryKey: ["projects"], queryFn: api.projects.list });
+}

@@ -1,6 +1,7 @@
 import { AccountsCard } from "@/components/settings/accounts-card";
 import { AgentCard } from "@/components/settings/agent-card";
 import { HealthCard } from "@/components/settings/health-card";
+import { ProjectsCard } from "@/components/settings/projects-card";
 import { ReviewOptionsCard } from "@/components/settings/review-options-card";
 
 export default function SettingsPage() {
@@ -12,6 +13,7 @@ export default function SettingsPage() {
           <AccountsCard />
           <AgentCard />
           <ReviewOptionsCard />
+          <ProjectsCard />
         </div>
         <div className="lg:pt-14">
           <div className="lg:sticky lg:top-6">

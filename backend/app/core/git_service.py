@@ -117,6 +117,23 @@ class GitService:
     def project_path(self, owner: str, repo: str) -> Path:
         return self.projects_dir / project_slug(owner, repo)
 
+    def gc(self, path: Path) -> None:
+        """Compact the clone and drop unreachable objects (old PR heads)."""
+        self.run(["gc", "--prune=now", "--quiet"], cwd=path, timeout=1800)
+
+    @staticmethod
+    def disk_usage(path: Path) -> int:
+        total = 0
+        for root, _dirs, files in os.walk(path):
+            for name in files:
+                fp = os.path.join(root, name)
+                if not os.path.islink(fp):
+                    try:
+                        total += os.path.getsize(fp)
+                    except OSError:
+                        pass
+        return total
+
     def cleanup_partial_clones(self) -> list[str]:
         """Remove clones interrupted by a crash or a killed server (``*.partial``)."""
         if not self.projects_dir.is_dir():
