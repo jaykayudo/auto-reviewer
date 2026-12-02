@@ -1,0 +1,137 @@
+"""Review a pull request: deterministic prep (backend) + agent review (hybrid).
+
+metadata → [repo lock] sync → checkout → diff → agent → draft
+"""
+
+import anyio.to_thread
+
+from app.agents.base import AgentRunner, AgentTask
+from app.agents.prompts import render
+from app.core.accounts import resolve_token
+from app.core.diff_parser import parse_diff
+from app.core.drafts import load_review_draft, update_review_draft
+from app.core.github_client import GitHubClient
+from app.core.models import Project, ReviewEntry
+from app.core.url_parser import parse_pr_url
+from app.core.utils import utc_now
+from app.core.workspace import Workspace
+from app.runs.events import Emitter
+from app.workflows.common import (
+    WorkflowError,
+    neutralize_tag,
+    repo_lock,
+    resolve_runner,
+    run_with_events,
+    step,
+)
+
+
+async def run_review(
+    ws: Workspace,
+    *,
+    run_id: str,
+    pr_url: str,
+    account: str | None,
+    emit: Emitter,
+    instructions: str | None = None,
+    runner: AgentRunner | None = None,
+) -> ReviewEntry:
+    async def body() -> ReviewEntry:
+        return await _review(ws, run_id, pr_url, account, emit, instructions, runner)
+
+    return await run_with_events(emit, "review", pr_url, account, body)
+
+
+async def _review(
+    ws: Workspace,
+    run_id: str,
+    pr_url: str,
+    account: str | None,
+    emit: Emitter,
+    instructions: str | None,
+    runner: AgentRunner | None,
+) -> ReviewEntry:
+    token = resolve_token(account).token if account else None
+    settings = ws.store.get_settings()
+
+    async with step(emit, "metadata", "Fetch pull request") as info:
+        ref = parse_pr_url(pr_url)
+        async with GitHubClient(token) as gh:
+            pull = await gh.get_pull(ref.owner, ref.repo, ref.number)
+        info.update(title=pull.title, author=pull.author, state=pull.state)
+
+    async with step(emit, "agent_setup", "Prepare agent") as info:
+        runner = resolve_runner(ws, runner)
+        info["agent"] = runner.label
+
+    async with repo_lock(ref.slug):
+        async with step(emit, "sync", "Clone or update repository") as info:
+            sync = await anyio.to_thread.run_sync(ws.git.clone_or_sync, ref.owner, ref.repo, token)
+            ws.store.upsert_project(
+                ref.slug,
+                Project(
+                    owner=ref.owner,
+                    repo=ref.repo,
+                    path=ws.rel(sync.path),
+                    default_branch=sync.default_branch,
+                    last_synced_at=utc_now(),
+                ),
+            )
+            info["cloned"] = sync.cloned
+
+        async with step(emit, "checkout", f"Check out PR #{ref.number}") as info:
+            head_sha = await anyio.to_thread.run_sync(
+                ws.git.checkout_pr, sync.path, ref.number, token
+            )
+            info["head_sha"] = head_sha
+            if head_sha != pull.head_sha:
+                info["note"] = "the PR head moved while preparing; reviewing the fetched commit"
+
+        async with step(emit, "diff", "Compute diff") as info:
+            diff_text = await anyio.to_thread.run_sync(
+                ws.git.pr_diff, sync.path, pull.base_ref, ref.number, token
+            )
+            parsed = parse_diff(diff_text, settings.diff_exclude_globs)
+            if not parsed.files:
+                raise WorkflowError("The pull request has no changes against its base branch")
+            size = parsed.annotated_size()
+            info.update(files=len(parsed.files), chars=size)
+
+        task = AgentTask(
+            kind="review",
+            run_id=run_id,
+            account=account,
+            project=ref.slug,
+            project_path=sync.path,
+            system_prompt=render("review_system"),
+            user_prompt=render(
+                "review_task",
+                pr_url=ref.url,
+                owner=ref.owner,
+                repo=ref.repo,
+                project=ref.slug,
+                head_sha=head_sha,
+                title=pull.title,
+                author=pull.author,
+                base_ref=pull.base_ref,
+                head_ref=pull.head_ref,
+                state="merged" if pull.merged else pull.state,
+                body=neutralize_tag(pull.body, "pr_description"),
+                files=parsed.files,
+                diff=parsed.annotated() if size <= settings.review_max_diff_chars else None,
+                diff_chars=size,
+                instructions=instructions,
+            ),
+            nudge_prompt=render("review_nudge", pr_url=ref.url),
+        )
+        async with step(emit, "agent", "Agent review") as info:
+            result = await runner.run(task, emit)
+            info["usage"] = result.usage
+
+    entry = ws.store.find_review_by_run(run_id)
+    if entry is None:  # runners raise first; this guards against a misbehaving one
+        raise WorkflowError("The agent did not submit a review")
+    _, doc, _ = load_review_draft(ws, entry.id)
+    agent = doc.agent.model_copy(update={"usage": result.usage}) if doc.agent else None
+    update_review_draft(ws, doc.model_copy(update={"instructions": instructions, "agent": agent}))
+    return ws.store.get_review(entry.id)
