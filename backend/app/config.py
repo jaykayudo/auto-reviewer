@@ -38,3 +38,12 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def to_root_relative(path: Path) -> str:
+    """Path as stored in data.json: relative to the repository root, POSIX style."""
+    return path.resolve().relative_to(ROOT_DIR).as_posix()
+
+
+def from_root_relative(rel: str) -> Path:
+    return ROOT_DIR / rel
