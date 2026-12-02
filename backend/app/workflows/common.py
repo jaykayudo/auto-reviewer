@@ -15,7 +15,10 @@ from app.core.git_service import GitCancelledError, GitError, cancel_scope
 from app.core.github_client import GitHubError
 from app.core.models import HistoryEntry
 from app.core.workspace import Workspace
+from app.logging_setup import get_logger
 from app.runs.events import Emitter
+
+log = get_logger("workflows")
 
 
 class WorkflowError(Exception):
@@ -44,7 +47,10 @@ async def step(emit: Emitter, name: str, label: str) -> AsyncIterator[dict[str, 
     except Exception as e:
         await emit("step.failed", step=name, label=label, error=str(e))
         if isinstance(e, WorkflowError):
+            log.warning("run=%s step=%s failed: %s", emit.run_id, name, e)
             raise
+        # unexpected: keep the traceback in the server log
+        log.exception("run=%s step=%s crashed", emit.run_id, name)
         raise WorkflowError(f"{label} failed: {e}") from e
     await emit("step.completed", step=name, label=label, **info)
 

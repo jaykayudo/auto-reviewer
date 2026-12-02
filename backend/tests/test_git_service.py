@@ -205,3 +205,11 @@ async def test_cancelling_a_run_kills_a_hanging_clone(tmp_path: Path) -> None:
     assert not partial.exists()
     listener.close()
 
+
+def test_cleanup_partial_clones(tmp_path: Path) -> None:
+    svc = GitService(tmp_path / "projects")
+    assert svc.cleanup_partial_clones() == []
+    (tmp_path / "projects" / "a_b.partial" / "x").mkdir(parents=True)
+    (tmp_path / "projects" / "a_c").mkdir()
+    assert svc.cleanup_partial_clones() == ["a_b.partial"]
+    assert [p.name for p in (tmp_path / "projects").iterdir()] == ["a_c"]

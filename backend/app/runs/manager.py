@@ -6,6 +6,7 @@ replay) and pushed to live subscribers. Finished runs are kept for an hour.
 """
 
 import asyncio
+import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -17,7 +18,10 @@ from pydantic import BaseModel
 from app.core.models import HistoryEntry
 from app.core.store import NotFoundError
 from app.core.utils import new_id, utc_now
+from app.logging_setup import get_logger
 from app.runs.events import Emitter, RunEvent
+
+log = get_logger("runs")
 
 RunKind = Literal["review", "issue"]
 RunStatus = Literal["running", "completed", "failed", "cancelled"]
@@ -87,6 +91,8 @@ class RunManager:
                 q.put_nowait((index, ev))
 
         async def body() -> None:
+            started = time.monotonic()
+            log.info("run=%s start kind=%s url=%s account=%s", run.id, kind, url, account)
             try:
                 entry = await work(run.id, Emitter(run.id, sink))
                 run.result_id = entry.id
@@ -99,6 +105,15 @@ class RunManager:
             finally:
                 run.finished_at = utc_now()
                 run.finished_mono = time.monotonic()
+                log.log(
+                    logging.WARNING if run.status == "failed" else logging.INFO,
+                    "run=%s %s in %.1fs%s%s",
+                    run.id,
+                    run.status,
+                    run.finished_mono - started,
+                    f" result={run.result_id}" if run.result_id else "",
+                    f" error={run.error!r}" if run.error else "",
+                )
                 for q in run.subscribers:
                     q.put_nowait(None)
 

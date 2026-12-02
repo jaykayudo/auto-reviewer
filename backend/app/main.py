@@ -8,6 +8,7 @@ from app.api import settings as settings_api
 from app.api.errors import install_error_handlers
 from app.config import get_settings
 from app.core.workspace import Workspace
+from app.logging_setup import configure_logging, get_logger
 from app.mcp_server.context import ServerContext
 from app.mcp_server.server import create_server
 from app.runs.manager import RunManager
@@ -25,6 +26,9 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        configure_logging()
+        if removed := Workspace.from_env().git.cleanup_partial_clones():
+            get_logger("startup").info("removed interrupted clones: %s", ", ".join(removed))
         async with mcp.session_manager.run():
             yield
             await app.state.runs.shutdown()

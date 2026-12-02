@@ -117,6 +117,16 @@ class GitService:
     def project_path(self, owner: str, repo: str) -> Path:
         return self.projects_dir / project_slug(owner, repo)
 
+    def cleanup_partial_clones(self) -> list[str]:
+        """Remove clones interrupted by a crash or a killed server (``*.partial``)."""
+        if not self.projects_dir.is_dir():
+            return []
+        removed = []
+        for p in self.projects_dir.glob("*.partial"):
+            shutil.rmtree(p, ignore_errors=True)
+            removed.append(p.name)
+        return removed
+
     def remote_url(self, owner: str, repo: str) -> str:
         return f"{self.remote_base}/{owner}/{repo}.git"
 
