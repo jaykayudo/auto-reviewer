@@ -62,7 +62,9 @@ Agent config files in the checked-out PR (`.claude/`, `.mcp.json`, `.gemini/`, `
 
 ## Use the MCP server as an addon
 
-The tools the app's agents use are also available to any MCP client (Claude Code, Claude Desktop, …). Standalone, the server runs in the **addon** profile: all tools, including clone/checkout and `post_review` / `post_issue_comment`, acting as the active account from Settings (or `AUTO_REVIEWER_ACCOUNT`). Drafts it creates show up in the web app's history.
+The tools the app's agents use are also available to any MCP client (Claude Code, Claude Desktop, …). Standalone, the server runs in the **addon** profile: the same tools plus clone/checkout, acting as the active account from Settings (or `AUTO_REVIEWER_ACCOUNT`). Drafts it creates show up in the web app's history.
+
+**No MCP tool can post to GitHub.** Submitting only saves a draft file, and the server's GitHub client is read-only. Reviews and comments reach GitHub only when you publish them from the web app.
 
 **Claude Code** (stdio):
 
@@ -91,12 +93,12 @@ claude mcp add --transport http auto-reviewer http://localhost:8000/mcp
 
 | Env var | Meaning |
 |---|---|
-| `AUTO_REVIEWER_PROFILE` | `addon` (default): every tool. `app`: read-only + submit only (used for the app's own agent runs) |
+| `AUTO_REVIEWER_PROFILE` | `addon` (default): read + submit tools plus clone/checkout. `app`: read + submit only (used for the app's own agent runs) |
 | `AUTO_REVIEWER_ACCOUNT` | GitHub username to act as; defaults to the active account. Its token is read from `.env` |
 | `AUTO_REVIEWER_RUN_ID` | Set by the app to link a submitted draft to an agent run |
 | `AUTO_REVIEWER_AGENT` | Label recorded on drafts, e.g. `acp:claude-code` |
 
-The HTTP endpoint only accepts `localhost` / `127.0.0.1` hosts and origins (DNS-rebinding protection), since it can publish to GitHub.
+The HTTP endpoint only accepts `localhost` / `127.0.0.1` hosts and origins (DNS-rebinding protection).
 
 ## Developer CLI
 
@@ -108,3 +110,21 @@ uv run python -m app.cli review https://github.com/owner/repo/pull/123 -v
 uv run python -m app.cli issue  https://github.com/owner/repo/issues/45 --account your-username
 uv run python -m app.cli review <pr-url> --provider openrouter --model anthropic/claude-sonnet-5-5
 ```
+
+## HTTP API
+
+The backend serves a JSON API at `http://localhost:8000/api`. Interactive docs are at `/docs`.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET/POST /api/accounts`, `DELETE /api/accounts/{username}`, `PUT /api/accounts/active` | GitHub accounts and token status (tokens are never returned) |
+| `GET/PUT /api/settings`, `GET /api/settings/health` | Agent mode, ACP agent, API provider and model, diff options; readiness check |
+| `POST /api/reviews` `{url, instructions?}` | Start a review run, returns `{run_id}` |
+| `GET /api/reviews`, `GET/PUT /api/reviews/{id}` | History, a draft, and edits (texts, severities, include flags) |
+| `POST /api/reviews/{id}/publish` `{event?}`, `POST /api/reviews/{id}/regenerate` | Post as one GitHub review; run again |
+| `POST /api/issues`, `GET /api/issues`, `GET/PUT /api/issues/{id}`, `…/publish`, `…/regenerate` | The same for issue comments |
+| `GET /api/runs`, `GET /api/runs/{id}`, `POST /api/runs/{id}/cancel` | Runs in progress or recently finished |
+| `GET /api/runs/{id}/events` | **Server-Sent Events**: every step, tool call and agent message, replayable with `Last-Event-ID` |
+| `GET /api/projects` | Cloned repositories |
+
+Published drafts are locked (409). Bad links return 422, and GitHub failures return 502 with GitHub's message.
