@@ -146,3 +146,15 @@ def update_issue_comment_draft(
         published_at=doc.published.published_at if doc.published else None,
         github_url=doc.published.html_url if doc.published else None,
     )
+
+
+def discard_run_drafts(ws: Workspace, run_id: str) -> list[str]:
+    """Delete every draft a run produced (files and data.json entries)."""
+    removed: list[str] = []
+    with ws.store.transaction() as data:
+        for items in (data.reviews, data.issue_comments):
+            for entry in [e for e in items if e.run_id == run_id]:
+                ws.abs(entry.file).unlink(missing_ok=True)
+                items.remove(entry)
+                removed.append(entry.id)
+    return removed
