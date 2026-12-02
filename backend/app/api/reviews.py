@@ -1,14 +1,17 @@
 """Review drafts: start a run, history, read, edit, publish, regenerate."""
 
+import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api.deps import RunnerFactory, get_runner_factory, get_runs, get_workspace
 from app.core.accounts import require_token
+from app.core.diff_parser import parse_diff
 from app.core.drafts import DraftLockedError, load_review_draft, update_review_draft
+from app.core.git_service import GitError
 from app.core.models import ItemStatus, ReviewDocument, ReviewEntry, ReviewEvent, Severity
 from app.core.publishing import PublishResult, publish_review
-from app.core.url_parser import parse_pr_url
+from app.core.url_parser import parse_pr_url, project_slug
 from app.core.workspace import Workspace
 from app.runs.manager import RunManager
 from app.workflows.review_workflow import run_review
@@ -51,6 +54,18 @@ class ReviewPatch(BaseModel):
     general_summary: str | None = None
     suggested_event: ReviewEvent | None = None
     files: list[FilePatch] = []
+
+
+class SnippetLine(BaseModel):
+    kind: str  # "+", "-" or " "
+    old: int | None
+    new: int | None
+    text: str
+
+
+class Snippets(BaseModel):
+    available: bool  # false when the clone or the reviewed commit is gone
+    snippets: dict[str, list[SnippetLine]]  # comment id -> lines
 
 
 class PublishIn(BaseModel):
@@ -119,6 +134,35 @@ def history(
 def get_review(review_id: str, ws: Workspace = Depends(get_workspace)) -> ReviewDetail:
     entry, doc, _ = load_review_draft(ws, review_id)
     return ReviewDetail(entry=entry, document=doc)
+
+
+@router.get("/{review_id}/snippets")
+async def snippets(review_id: str, ws: Workspace = Depends(get_workspace)) -> Snippets:
+    """The diff lines around each inline comment, from the exact commit that was
+    reviewed. Computed locally from the clone (no network)."""
+    _, doc, _ = load_review_draft(ws, review_id)
+    pr = doc.pr
+    path = ws.project_path(project_slug(pr.owner, pr.repo))
+    if not (path / ".git").is_dir():
+        return Snippets(available=False, snippets={})
+    try:
+        text = await anyio.to_thread.run_sync(
+            ws.git.diff, path, f"origin/{pr.base_ref}", pr.head_sha
+        )
+    except GitError:
+        return Snippets(available=False, snippets={})
+    parsed = parse_diff(text)
+    out: dict[str, list[SnippetLine]] = {}
+    for f in doc.files:
+        fd = parsed.get(f.path)
+        if fd is None:
+            continue
+        for c in f.comments:
+            lines = fd.snippet(c.line, c.side, c.start_line, c.start_side)
+            out[c.id] = [
+                SnippetLine(kind=dl.kind, old=dl.old, new=dl.new, text=dl.text) for dl in lines
+            ]
+    return Snippets(available=True, snippets=out)
 
 
 @router.put("/{review_id}")

@@ -27,6 +27,15 @@ Side = Literal["LEFT", "RIGHT"]
 FileStatus = Literal["added", "deleted", "modified", "renamed"]
 
 
+@dataclass(frozen=True)
+class DiffLine:
+    hunk: int
+    kind: Literal["+", "-", " "]
+    old: int | None
+    new: int | None
+    text: str
+
+
 @dataclass
 class FileDiff:
     path: str
@@ -39,10 +48,42 @@ class FileDiff:
     annotated: str
     # (side, line) -> hunk index; used to validate anchors and ranges
     anchors: dict[tuple[Side, int], int] = field(default_factory=dict)
+    lines: list[DiffLine] = field(default_factory=list)
     excluded: bool = False
 
     def valid_lines(self, side: Side) -> list[int]:
         return sorted(line for s, line in self.anchors if s == side)
+
+    def _index(self, side: Side, line: int) -> int | None:
+        attr = "new" if side == "RIGHT" else "old"
+        for i, dl in enumerate(self.lines):
+            # a removed line has no new number and an added line no old number
+            if getattr(dl, attr) == line and (dl.kind != ("-" if side == "RIGHT" else "+")):
+                return i
+        return None
+
+    def snippet(
+        self,
+        line: int,
+        side: Side = "RIGHT",
+        start_line: int | None = None,
+        start_side: Side | None = None,
+        context: int = 3,
+    ) -> list[DiffLine]:
+        """The diff lines a comment points at, plus a little context from its hunk."""
+        end = self._index(side, line)
+        if end is None:
+            return []
+        start = self._index(start_side or side, start_line) if start_line is not None else end
+        start = end if start is None or start > end else start
+        hunk = self.lines[end].hunk
+        lo = start
+        while lo > 0 and start - lo < context and self.lines[lo - 1].hunk == hunk:
+            lo -= 1
+        hi = end
+        while hi + 1 < len(self.lines) and hi - end < 1 and self.lines[hi + 1].hunk == hunk:
+            hi += 1
+        return self.lines[lo : hi + 1]
 
 
 @dataclass
@@ -137,6 +178,7 @@ def parse_diff(diff_text: str, exclude_globs: list[str] | None = None) -> Parsed
         header += ", binary)" if pf.is_binary_file else f", {stats})"
         out = [header]
         anchors: dict[tuple[Side, int], int] = {}
+        lines: list[DiffLine] = []
 
         for h_idx, hunk in enumerate(pf):
             section = f" {hunk.section_header}" if hunk.section_header else ""
@@ -153,6 +195,7 @@ def parse_diff(diff_text: str, exclude_globs: list[str] | None = None) -> Parsed
                     anchors[("LEFT", old)] = h_idx
                 if ln.line_type not in ("+", "-", " "):
                     continue  # "\ No newline at end of file"
+                lines.append(DiffLine(h_idx, ln.line_type, old, new, ln.value.rstrip("\n")))
                 left = f"{old:>6}" if old is not None else " " * 6
                 right = f"{new:>6}" if new is not None else " " * 6
                 out.append(f"{left}{right}   {ln.line_type}{ln.value.rstrip(chr(10))}")
@@ -171,6 +214,7 @@ def parse_diff(diff_text: str, exclude_globs: list[str] | None = None) -> Parsed
                 patch=str(pf),
                 annotated="\n".join(out) + "\n",
                 anchors=anchors,
+                lines=lines,
             )
         )
 

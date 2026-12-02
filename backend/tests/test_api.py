@@ -171,6 +171,13 @@ async def test_review_lifecycle(ws: Workspace, gh: respx.Router, review_model) -
         assert doc["instructions"] == "be brief" and doc["account"] == "bob"
         c1, c2 = doc["files"][0]["comments"]
 
+        snips = (await client.get(f"/api/reviews/{review_id}/snippets")).json()
+        assert snips["available"] is True
+        assert [(ln["kind"], ln["new"], ln["text"]) for ln in snips["snippets"][c2["id"]]] == [
+            ("+", 1, "def helper():"),
+            ("+", 2, "    return 42"),
+        ]
+
         patch = {
             "general_summary": "Edited summary.",
             "suggested_event": "REQUEST_CHANGES",

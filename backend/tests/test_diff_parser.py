@@ -133,3 +133,22 @@ def test_excludes() -> None:
 
 def test_empty_diff() -> None:
     assert parse_diff("").files == []
+
+
+def test_snippet_context_and_ranges() -> None:
+    f = parse_diff(DIFF).get("src/app.py")
+    one = f.snippet(3)  # "+import re" (new line 3)
+    assert [(d.kind, d.old, d.new) for d in one] == [
+        (" ", 1, 1),
+        ("-", 2, None),
+        ("+", None, 2),
+        ("+", None, 3),
+        (" ", 3, 4),
+    ]
+    removed = f.snippet(2, "LEFT")
+    assert removed[-2].kind == "-" and removed[-2].old == 2
+    rng = f.snippet(3, start_line=2)
+    assert rng[0].new == 1 and rng[-1].new == 4
+    second = f.snippet(22)  # stays inside hunk 2
+    assert {d.hunk for d in second} == {1}
+    assert f.snippet(10) == []
