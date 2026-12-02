@@ -1,11 +1,15 @@
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 import pytest
+import respx
 
 from app.core.git_service import GitService
 from app.core.store import Store
+from app.core.workspace import Workspace
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -73,3 +77,73 @@ def git_service(tmp_path: Path, fake_remote: FakeRemote) -> GitService:
 @pytest.fixture
 def store(tmp_path: Path) -> Store:
     return Store(tmp_path / "data" / "data.json")
+
+
+API = "https://api.github.com"
+PR_URL = "https://github.com/acme/widgets/pull/7"
+ISSUE_URL = "https://github.com/acme/widgets/issues/3"
+
+
+@pytest.fixture
+def ws(tmp_path: Path, fake_remote: FakeRemote) -> Workspace:
+    return Workspace(
+        root=tmp_path,
+        projects_dir=tmp_path / "projects",
+        reviews_dir=tmp_path / "reviews",
+        issues_dir=tmp_path / "issues",
+        store=Store(tmp_path / "data" / "data.json"),
+        git=GitService(tmp_path / "projects", remote_base=str(fake_remote.base)),
+    )
+
+
+@pytest.fixture
+def gh(fake_remote: FakeRemote, monkeypatch: pytest.MonkeyPatch) -> Iterator[respx.Router]:
+    """Mocked GitHub API for acme/widgets; the account 'bob' has a token."""
+    monkeypatch.setenv("bob_API_KEY", "ghp_bob")
+    pull = {
+        "number": 7,
+        "title": "Add util",
+        "body": "adds helper",
+        "state": "open",
+        "merged": False,
+        "draft": False,
+        "user": {"login": "alice"},
+        "html_url": PR_URL,
+        "base": {"ref": "main", "sha": fake_remote.main_sha},
+        "head": {"ref": "feature", "sha": fake_remote.pr_head_sha, "repo": None},
+    }
+    issue = {
+        "number": 3,
+        "title": "Greeting is rude",
+        "body": "make it nicer",
+        "state": "open",
+        "user": {"login": "carol"},
+        "html_url": ISSUE_URL,
+        "labels": [],
+        "assignees": [],
+    }
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{API}/user").mock(return_value=httpx.Response(200, json={"login": "bob"}))
+        router.get(f"{API}/repos/acme/widgets/pulls/7").mock(
+            return_value=httpx.Response(200, json=pull)
+        )
+        router.get(f"{API}/repos/acme/widgets/issues/3").mock(
+            return_value=httpx.Response(200, json=issue)
+        )
+        router.get(f"{API}/repos/acme/widgets/issues/3/comments", name="issue_comments").mock(
+            return_value=httpx.Response(200, json=[])
+        )
+        router.get(f"{API}/repos/acme/widgets/issues/3/timeline", name="timeline").mock(
+            return_value=httpx.Response(200, json=[])
+        )
+        for path in ("pulls/7/reviews", "pulls/7/comments", "issues/7/comments"):
+            router.get(f"{API}/repos/acme/widgets/{path}").mock(
+                return_value=httpx.Response(200, json=[])
+            )
+        router.post(f"{API}/repos/acme/widgets/pulls/7/reviews", name="review").mock(
+            return_value=httpx.Response(200, json={"id": 501, "html_url": f"{PR_URL}#r501"})
+        )
+        router.post(f"{API}/repos/acme/widgets/issues/3/comments", name="comment").mock(
+            return_value=httpx.Response(201, json={"id": 77, "html_url": f"{ISSUE_URL}#c77"})
+        )
+        yield router
