@@ -229,3 +229,14 @@ async def test_stdio_entrypoint_lists_tools() -> None:
     async with Client(params) as c:
         names = {t.name for t in (await c.list_tools()).tools}
     assert "submit_review" in names and "post_review" not in names
+
+
+async def test_single_line_range_is_normalized(ws: Workspace, gh) -> None:
+    review = json.loads(json.dumps(GOOD_REVIEW))
+    review["files"][1]["comments"][0]["start_line"] = 1  # same as line: not a real range
+    async with Client(server(ws)) as c:
+        await call(c, "checkout_pr", pr_url=PR_URL)
+        res, _ = await call(c, "submit_review", **review)
+    assert not res.is_error
+    doc = load_review(ws.abs(ws.store.get_review(data(res)["review_id"]).file))
+    assert doc.files[1].comments[0].start_line is None

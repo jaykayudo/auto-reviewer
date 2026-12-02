@@ -72,6 +72,8 @@ def register(mcp: MCPServer, ctx: ServerContext) -> None:
         for fi, f in enumerate(files):
             kept: list[InlineComment] = []
             for ci, c in enumerate(f.comments):
+                if c.start_line == c.line and c.start_side in (None, c.side):
+                    c = c.model_copy(update={"start_line": None, "start_side": None})
                 reason = d.parsed.validate_anchor(
                     f.path, c.line, c.side, c.start_line, c.start_side
                 )
