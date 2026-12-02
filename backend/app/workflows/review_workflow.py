@@ -3,8 +3,6 @@
 metadata → [repo lock] sync → checkout → diff → agent → draft
 """
 
-import anyio.to_thread
-
 from app.agents.base import AgentRunner, AgentTask
 from app.agents.prompts import render
 from app.core.accounts import resolve_token
@@ -18,6 +16,7 @@ from app.core.utils import utc_now
 from app.core.workspace import Workspace
 from app.runs.events import Emitter
 from app.workflows.common import (
+    git_call,
     WorkflowError,
     neutralize_tag,
     repo_lock,
@@ -73,7 +72,7 @@ async def _review(
 
     async with repo_lock(ref.slug):
         async with step(emit, "sync", "Clone or update repository") as info:
-            sync = await anyio.to_thread.run_sync(ws.git.clone_or_sync, ref.owner, ref.repo, token)
+            sync = await git_call(ws.git.clone_or_sync, ref.owner, ref.repo, token)
             ws.store.upsert_project(
                 ref.slug,
                 Project(
@@ -87,17 +86,13 @@ async def _review(
             info["cloned"] = sync.cloned
 
         async with step(emit, "checkout", f"Check out PR #{ref.number}") as info:
-            head_sha = await anyio.to_thread.run_sync(
-                ws.git.checkout_pr, sync.path, ref.number, token
-            )
+            head_sha = await git_call(ws.git.checkout_pr, sync.path, ref.number, token)
             info["head_sha"] = head_sha
             if head_sha != pull.head_sha:
                 info["note"] = "the PR head moved while preparing; reviewing the fetched commit"
 
         async with step(emit, "diff", "Compute diff") as info:
-            diff_text = await anyio.to_thread.run_sync(
-                ws.git.pr_diff, sync.path, pull.base_ref, ref.number, token
-            )
+            diff_text = await git_call(ws.git.pr_diff, sync.path, pull.base_ref, ref.number, token)
             parsed = parse_diff(diff_text, settings.diff_exclude_globs)
             if not parsed.files:
                 raise WorkflowError("The pull request has no changes against its base branch")

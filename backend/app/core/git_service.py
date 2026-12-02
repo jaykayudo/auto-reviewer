@@ -8,9 +8,15 @@ Clones are tool-managed: local changes are discarded on every checkout.
 """
 
 import base64
+import contextvars
 import os
 import shutil
+import signal
 import subprocess
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,8 +33,41 @@ class GitError(Exception):
         self.stderr = stderr
 
 
+class GitCancelledError(GitError):
+    """The git command was stopped because its run was cancelled."""
+
+    def __init__(self, args: list[str]) -> None:
+        super().__init__(args, -1, "cancelled")
+
+
 class PathOutsideRepoError(ValueError):
     pass
+
+
+# Set by a run around its git calls (see app.workflows.common.git_call). Context
+# variables reach worker threads, so a blocking git command can be stopped.
+_cancel_event: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar(
+    "git_cancel_event", default=None
+)
+
+
+@contextmanager
+def cancel_scope(event: threading.Event) -> Iterator[threading.Event]:
+    """Git commands started inside this scope are killed once ``event`` is set."""
+    token = _cancel_event.set(event)
+    try:
+        yield event
+    finally:
+        _cancel_event.reset(token)
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    # git spawns helpers (git-remote-https, …); stop the whole group
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
+    proc.communicate()
 
 
 @dataclass(frozen=True)
@@ -113,20 +152,36 @@ class GitService:
         timeout: int = DEFAULT_TIMEOUT,
         ok_codes: tuple[int, ...] = (0,),
     ) -> str:
-        proc = subprocess.run(
+        redact = (lambda t: t.replace(token, "***")) if token else (lambda t: t)
+        cancel = _cancel_event.get()
+        proc = subprocess.Popen(
             ["git", *args],
             cwd=cwd,
             env=self._env(token),
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             errors="replace",
-            timeout=timeout,
-            check=False,
+            start_new_session=True,
         )
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                # short waits so a cancel or the deadline is noticed promptly
+                stdout, stderr = proc.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                if cancel is not None and cancel.is_set():
+                    _kill_group(proc)
+                    raise GitCancelledError([redact(a) for a in args]) from None
+                if time.monotonic() > deadline:
+                    _kill_group(proc)
+                    raise GitError(
+                        [redact(a) for a in args], -1, f"timed out after {timeout}s"
+                    ) from None
         if proc.returncode not in ok_codes:
-            redact = (lambda t: t.replace(token, "***")) if token else (lambda t: t)
-            raise GitError([redact(a) for a in args], proc.returncode, redact(proc.stderr))
-        return proc.stdout
+            raise GitError([redact(a) for a in args], proc.returncode, redact(stderr))
+        return stdout
 
     # ── clone / sync / checkout ────────────────────────────────────────────────
 

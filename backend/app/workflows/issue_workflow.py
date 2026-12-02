@@ -6,8 +6,6 @@ metadata → prechecks → [repo lock] sync → checkout default branch → agen
 import re
 from typing import Any
 
-import anyio.to_thread
-
 from app.agents.base import AgentRunner, AgentTask
 from app.agents.prompts import render
 from app.core.accounts import resolve_token
@@ -19,6 +17,7 @@ from app.core.utils import utc_now
 from app.core.workspace import Workspace
 from app.runs.events import Emitter
 from app.workflows.common import (
+    git_call,
     WorkflowError,
     neutralize_tag,
     repo_lock,
@@ -137,7 +136,7 @@ async def _issue(
 
     async with repo_lock(ref.slug):
         async with step(emit, "sync", "Clone or update repository") as info:
-            sync = await anyio.to_thread.run_sync(ws.git.clone_or_sync, ref.owner, ref.repo, token)
+            sync = await git_call(ws.git.clone_or_sync, ref.owner, ref.repo, token)
             ws.store.upsert_project(
                 ref.slug,
                 Project(
@@ -151,9 +150,7 @@ async def _issue(
             info["cloned"] = sync.cloned
 
         async with step(emit, "checkout", "Check out default branch") as info:
-            info["branch"] = await anyio.to_thread.run_sync(
-                ws.git.checkout_default_branch, sync.path, token
-            )
+            info["branch"] = await git_call(ws.git.checkout_default_branch, sync.path, token)
 
         recent = comments[-MAX_PROMPT_COMMENTS:]
         task = AgentTask(

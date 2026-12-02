@@ -157,3 +157,51 @@ def test_auth_failure_fails_fast_instead_of_prompting(tmp_path: Path) -> None:
         assert time.monotonic() - started < 15
     finally:
         server.shutdown()
+
+
+async def test_cancelling_a_run_kills_a_hanging_clone(tmp_path: Path) -> None:
+    """Cancel during clone: the await returns at once, git dies, the partial clone goes."""
+    import asyncio
+    import socket
+    import subprocess as sp
+    import threading
+
+    from app.workflows.common import git_call
+
+    # a "server" that accepts connections and never answers
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    held: list[socket.socket] = []
+
+    def accept_forever() -> None:
+        try:
+            while True:
+                held.append(listener.accept()[0])
+        except OSError:  # listener closed at the end of the test
+            pass
+
+    threading.Thread(target=accept_forever, daemon=True).start()
+
+    svc = GitService(
+        tmp_path / "projects", remote_base=f"http://127.0.0.1:{listener.getsockname()[1]}"
+    )
+    task = asyncio.create_task(git_call(svc.clone_or_sync, "acme", "slow"))
+    await asyncio.sleep(1.0)  # git is now blocked on the server
+    task.cancel()
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert loop.time() - started < 1
+
+    partial = tmp_path / "projects" / "acme_slow.partial"
+    for _ in range(50):  # the abandoned worker thread finishes its cleanup shortly after
+        alive = sp.run(["pgrep", "-f", str(partial)], capture_output=True).stdout.strip()  # noqa: ASYNC221
+        if not alive and not partial.exists():
+            break
+        await asyncio.sleep(0.1)
+    assert not alive, "git kept running after the run was cancelled"
+    assert not partial.exists()
+    listener.close()
+

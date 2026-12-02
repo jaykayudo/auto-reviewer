@@ -2,11 +2,15 @@
 
 import asyncio
 import re
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
+import anyio.to_thread
+
 from app.agents.base import AgentRunner
+from app.core.git_service import GitCancelledError, cancel_scope
 from app.core.models import HistoryEntry
 from app.core.workspace import Workspace
 from app.runs.events import Emitter
@@ -69,3 +73,26 @@ def resolve_runner(ws: Workspace, runner: AgentRunner | None) -> AgentRunner:
     from app.agents.registry import get_runner
 
     return runner or get_runner(ws)
+
+
+async def git_call[T](fn: Callable[..., T], *args: object) -> T:
+    """Run a blocking git operation in a worker thread. If the run is cancelled, the
+    await returns at once and the git process is killed (a half-done clone is then
+    cleaned up by the git service)."""
+    event = threading.Event()
+
+    def guarded() -> T:
+        try:
+            return fn(*args)
+        except GitCancelledError:
+            if event.is_set():  # the run was cancelled and nobody awaits this anymore
+                return None  # type: ignore[return-value]
+            raise
+
+    with cancel_scope(event):
+        try:
+            return await anyio.to_thread.run_sync(guarded, abandon_on_cancel=True)
+        except BaseException:
+            event.set()
+            raise
+
