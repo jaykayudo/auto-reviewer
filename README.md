@@ -7,8 +7,6 @@ A local web app that uses an LLM agent to:
 
 The agent runs through **ACP** (Claude Code, Codex, Gemini CLI or any ACP agent) or in **API-key mode** (Pydantic AI). Its tools live in an **MCP server** that also works as a standalone addon.
 
-See [IMPLEMENTATION.md](IMPLEMENTATION.md) for the full design and phase plan.
-
 ## Layout
 
 | Path | Contents |
@@ -49,7 +47,16 @@ Choose the agent in Settings.
 | Codex | `@agentclientprotocol/codex-acp` | `codex login` (ChatGPT) |
 | Gemini CLI | `@google/gemini-cli --acp` | run `gemini` once and sign in with Google |
 
-The agent gets read-only access: edits, shell commands and web fetches are refused, and agent config files in the checked-out PR (`.claude/`, `.mcp.json`, `.gemini/`, `.codex/`) are removed before it starts. Neither GitHub tokens nor LLM API keys are passed to it.
+### Agents never run the code they review
+
+Agents only read code. They never build, test, install or execute the project, and this is enforced in layers:
+
+1. **Execution tools are removed.** Claude Code gets only `Read`/`Grep`/`Glob` and loads no settings files (so no saved allow-rules or hooks). Gemini gets an admin policy that denies every tool except read-only ones and ours. Codex runs with shell, exec, browser, hooks, plugins and apps switched off and a read-only sandbox.
+2. **Execution requests are refused.** So are edits, file writes, web fetches and reads outside the checkout.
+3. **Tripwire:** if an agent starts a command anyway, asked or not, its whole process group is killed, the run fails and anything it submitted is discarded.
+4. **Prompts** forbid running anything. In API-key mode the agent only has our read-only tools, so it has no way to execute anything.
+
+Agent config files in the checked-out PR (`.claude/`, `.mcp.json`, `.gemini/`, `.codex/`) are also removed before the agent starts, and neither GitHub tokens nor LLM API keys are passed to it.
 
 **API-key mode** uses Pydantic AI with a key from `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `GEMINI_API_KEY`).
 
