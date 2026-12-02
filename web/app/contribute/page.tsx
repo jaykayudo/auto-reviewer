@@ -1,13 +1,12 @@
-import { MessageSquareTextIcon } from "lucide-react";
+import { Suspense } from "react";
 
-import { EmptyTab } from "@/components/empty-tab";
+import { ContributeHome } from "@/components/contribute/contribute-home";
 
 export default function ContributePage() {
+  // ContributeHome reads ?run= (useSearchParams), so it needs a Suspense boundary.
   return (
-    <EmptyTab
-      icon={MessageSquareTextIcon}
-      title="Ask to work on an issue"
-      text="Paste an issue link to draft a comment, with a proposed approach, that asks to be assigned. The link box arrives in a later phase."
-    />
+    <Suspense>
+      <ContributeHome />
+    </Suspense>
   );
 }

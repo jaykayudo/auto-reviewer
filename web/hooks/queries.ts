@@ -123,3 +123,9 @@ export function useReview(id: string) {
 export function useReviewSnippets(id: string) {
   return useAppQuery({ queryKey: ["review", id, "snippets"], queryFn: () => api.reviews.snippets(id), staleTime: Infinity });
 }
+
+// ── a single issue comment ───────────────────────────────────────────────────
+
+export function useIssueComment(id: string) {
+  return useAppQuery({ queryKey: ["issue", id], queryFn: () => api.issues.get(id) });
+}
