@@ -3,7 +3,7 @@
 from mcp.server.mcpserver import MCPServer
 
 from app.mcp_server.context import ServerContext
-from app.mcp_server.tools import github, publish, repo, submit
+from app.mcp_server.tools import github, repo, submit
 
 SERVER_NAME = "auto-reviewer"
 
@@ -24,8 +24,8 @@ Submitting saves a draft for the user to review; it does not post anything.
 
 ADDON_INSTRUCTIONS = """
 Addon mode: call checkout_pr (or clone_or_sync_repo + checkout_default_branch)
-before the read tools. post_review / post_issue_comment publish a draft to
-GitHub; use them only when the user explicitly asks to publish.
+before the read tools. There is no way to post to GitHub from here: drafts are
+published by the user from the Auto Reviewer web app.
 """
 
 
@@ -35,6 +35,6 @@ def create_server(ctx: ServerContext) -> MCPServer:
     repo.register(mcp, ctx)
     github.register(mcp, ctx)
     submit.register(mcp, ctx)
-    if ctx.profile == "addon":
-        publish.register(mcp, ctx)
+    # Deliberately no publish tools in any profile: agents only save drafts to files.
+    # Posting to GitHub happens only through the app's HTTP API, by the user.
     return mcp

@@ -3,15 +3,18 @@
 The backend launches the server for an agent run with:
 
 - ``AUTO_REVIEWER_PROFILE=app``: read-only repo tools + submit tools only. No
-  clone/checkout (prep is done by the backend) and **no publish tools**: only
-  the user publishes, from the UI.
+  clone/checkout (prep is done by the backend).
 - ``AUTO_REVIEWER_RUN_ID``: links the submitted draft to the run.
 - ``AUTO_REVIEWER_ACCOUNT``: GitHub username; its token is resolved here from
   ``.env``, so tokens never pass through the agent's configuration.
 - ``AUTO_REVIEWER_AGENT``: label recorded on drafts, e.g. ``acp:claude-code``.
 
 Run standalone (e.g. from Claude Desktop) the profile defaults to ``addon``:
-every tool, including clone/checkout and publish, and the active account.
+the same tools plus clone/checkout, acting as the active account.
+
+No profile can post to GitHub: submit tools only save draft files, and the
+GitHub client here is read-only (it refuses anything but GET). Publishing is
+done by the user through the app's HTTP API.
 """
 
 import os
@@ -73,7 +76,7 @@ class ServerContext:
         return token
 
     def github(self) -> GitHubClient:
-        return GitHubClient(self.token)
+        return GitHubClient(self.token, read_only=True)
 
     def agent_info(self) -> AgentInfo:
         mode, _, rest = self.agent.partition(":")

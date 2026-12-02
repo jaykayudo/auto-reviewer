@@ -13,6 +13,10 @@ API_VERSION = "2022-11-28"
 _NEXT_LINK_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
 
 
+class ReadOnlyClientError(RuntimeError):
+    """A write was attempted through a read-only client (e.g. from the MCP server)."""
+
+
 class GitHubError(Exception):
     def __init__(self, status: int, message: str, *, rate_limited: bool = False) -> None:
         super().__init__(f"GitHub API {status}: {message}")
@@ -135,6 +139,7 @@ class GitHubClient:
         base_url: str | None = None,
         timeout: float = 30.0,
         max_pages: int = 20,
+        read_only: bool = False,
     ) -> None:
         headers = {
             "Accept": "application/vnd.github+json",
@@ -146,6 +151,7 @@ class GitHubClient:
         base_url = base_url or os.environ.get("GITHUB_API_URL") or API_URL
         self._http = httpx.AsyncClient(base_url=base_url, headers=headers, timeout=timeout)
         self._max_pages = max_pages
+        self.read_only = read_only
 
     async def __aenter__(self) -> Self:
         return self
@@ -159,6 +165,8 @@ class GitHubClient:
     # ── transport ──────────────────────────────────────────────────────────────
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        if self.read_only and method != "GET":
+            raise ReadOnlyClientError(f"Refusing {method} {url}: this GitHub client is read-only")
         res = await self._http.request(method, url, **kwargs)
         if res.is_success:
             return res

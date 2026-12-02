@@ -1,11 +1,14 @@
 import json
 import sys
 
+import pytest
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 
 from app.config import BACKEND_DIR
+from app.core.drafts import DraftLockedError
 from app.core.issue_files import load_issue_comment
+from app.core.publishing import publish_issue_comment, publish_review
 from app.core.review_files import load_review
 from app.core.workspace import Workspace
 from app.mcp_server.context import ServerContext
@@ -58,11 +61,26 @@ async def test_profiles_expose_expected_tools(ws: Workspace) -> None:
     async with Client(server(ws, "addon")) as c:
         addon_tools = {t.name for t in (await c.list_tools()).tools}
 
-    forbidden_in_app = {"clone_or_sync_repo", "checkout_pr", "checkout_default_branch"}
-    forbidden_in_app |= {"post_review", "post_issue_comment"}
-    assert not app_tools & forbidden_in_app
+    addon_only = {"clone_or_sync_repo", "checkout_pr", "checkout_default_branch"}
+    assert not app_tools & addon_only
     assert {"submit_review", "get_pr_diff", "read_file"} <= app_tools
-    assert addon_tools - app_tools == forbidden_in_app
+    assert addon_tools - app_tools == addon_only
+    # no tool in any profile can post to GitHub
+    for name in app_tools | addon_tools:
+        assert not any(w in name for w in ("post", "publish", "create_review", "comment_on"))
+
+
+async def test_mcp_github_client_is_read_only(ws: Workspace) -> None:
+    from app.core.github_client import ReadOnlyClientError
+
+    ctx = ServerContext(ws=ws, profile="addon", fixed_account="bob")
+    async with ctx.github() as gh:
+        with pytest.raises(ReadOnlyClientError):
+            await gh.create_review(
+                "o", "r", 1, commit_id="x", event="COMMENT", body="b", comments=[]
+            )
+        with pytest.raises(ReadOnlyClientError):
+            await gh.create_issue_comment("o", "r", 1, "hi")
 
 
 async def test_addon_review_flow(ws: Workspace, gh, fake_remote: FakeRemote) -> None:
@@ -116,35 +134,34 @@ async def test_addon_review_flow(ws: Workspace, gh, fake_remote: FakeRemote) -> 
         assert doc.pr.head_sha == fake_remote.pr_head_sha
         assert [c.id for f in doc.files for c in f.comments] == ["c1", "c2"]
 
-        # publish: one request with summary body + inline comments
-        res, _ = await call(c, "post_review", review_id=out["review_id"])
-        assert not res.is_error, res
-        sent = json.loads(gh["review"].calls.last.request.content)
-        assert gh["review"].call_count == 1
-        assert sent["commit_id"] == fake_remote.pr_head_sha
-        assert sent["event"] == "COMMENT"
-        assert sent["body"].startswith("Adds a helper")
-        assert "### File notes" in sent["body"]
-        assert sent["comments"] == [
-            {
-                "path": "src/app.py",
-                "line": 2,
-                "side": "RIGHT",
-                "body": "**[question]** Is `sys` used?",
-            },
-            {
-                "path": "src/util.py",
-                "line": 1,
-                "side": "RIGHT",
-                "body": "**[nit]** Add a docstring",
-            },
-        ]
-        entry = ws.store.get_review(out["review_id"])
-        assert entry.status == "published" and entry.github_url == f"{PR_URL}#r501"
+    # publishing is not an MCP tool; the user does it through the app (same core code)
+    await publish_review(ws, out["review_id"], "COMMENT", "ghp_bob")
+    sent = json.loads(gh["review"].calls.last.request.content)
+    assert gh["review"].call_count == 1
+    assert sent["commit_id"] == fake_remote.pr_head_sha
+    assert sent["event"] == "COMMENT"
+    assert sent["body"].startswith("Adds a helper")
+    assert "### File notes" in sent["body"]
+    assert sent["comments"] == [
+        {
+            "path": "src/app.py",
+            "line": 2,
+            "side": "RIGHT",
+            "body": "**[question]** Is `sys` used?",
+        },
+        {
+            "path": "src/util.py",
+            "line": 1,
+            "side": "RIGHT",
+            "body": "**[nit]** Add a docstring",
+        },
+    ]
+    entry = ws.store.get_review(out["review_id"])
+    assert entry.status == "published" and entry.github_url == f"{PR_URL}#r501"
 
-        res, text = await call(c, "post_review", review_id=out["review_id"])
-        assert res.is_error and "already published" in text
-        assert gh["review"].call_count == 1
+    with pytest.raises(DraftLockedError):
+        await publish_review(ws, out["review_id"], "COMMENT", "ghp_bob")
+    assert gh["review"].call_count == 1
 
 
 async def test_move_invalid_to_general(ws: Workspace, gh) -> None:
@@ -196,11 +213,11 @@ async def test_issue_comment_flow(ws: Workspace, gh) -> None:
         assert doc.prechecks.warnings == ["Check the tone guide"]
         assert out["file"].startswith("issues/acme_widgets/ISSUE_3_")
 
-        res, _ = await call(c, "post_issue_comment", issue_comment_id=out["issue_comment_id"])
-        assert data(res)["url"] == f"{ISSUE_URL}#c77"
-        sent = json.loads(gh["comment"].calls.last.request.content)
-        assert sent == {"body": "I'd like to work on this.\n\nCould I be assigned?"}
-        assert ws.store.get_issue_comment(out["issue_comment_id"]).status == "published"
+    res = await publish_issue_comment(ws, out["issue_comment_id"], "ghp_bob")
+    assert res.published.html_url == f"{ISSUE_URL}#c77"
+    sent = json.loads(gh["comment"].calls.last.request.content)
+    assert sent == {"body": "I'd like to work on this.\n\nCould I be assigned?"}
+    assert ws.store.get_issue_comment(out["issue_comment_id"]).status == "published"
 
 
 async def test_tool_errors_are_readable(ws: Workspace, gh) -> None:
@@ -228,7 +245,7 @@ async def test_stdio_entrypoint_lists_tools() -> None:
     )
     async with Client(params) as c:
         names = {t.name for t in (await c.list_tools()).tools}
-    assert "submit_review" in names and "post_review" not in names
+    assert "submit_review" in names and not any("post" in n for n in names)
 
 
 async def test_single_line_range_is_normalized(ws: Workspace, gh) -> None:
