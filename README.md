@@ -74,3 +74,14 @@ claude mcp add --transport http auto-reviewer http://localhost:8000/mcp
 | `AUTO_REVIEWER_AGENT` | Label recorded on drafts, e.g. `acp:claude-code` |
 
 The HTTP endpoint only accepts `localhost` / `127.0.0.1` hosts and origins (DNS-rebinding protection), since it can publish to GitHub.
+
+## Developer CLI
+
+Run a workflow without the web UI (uses the agent from Settings; `--provider/--model` override API-key mode for one run):
+
+```bash
+cd backend
+uv run python -m app.cli review https://github.com/owner/repo/pull/123 -v
+uv run python -m app.cli issue  https://github.com/owner/repo/issues/45 --account your-username
+uv run python -m app.cli review <pr-url> --provider openrouter --model anthropic/claude-sonnet-5-5
+```
