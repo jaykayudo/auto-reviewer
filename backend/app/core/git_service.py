@@ -82,7 +82,13 @@ class GitService:
         return f"{self.remote_base}/{owner}/{repo}.git"
 
     def _env(self, token: str | None) -> dict[str, str]:
-        config = {"core.quotePath": "false", "advice.detachedHead": "false"}
+        config = {
+            "core.quotePath": "false",
+            "advice.detachedHead": "false",
+            # Never consult credential helpers (e.g. the macOS keychain): with a bad or
+            # missing token git would ask them and can block forever on a prompt.
+            "credential.helper": "",
+        }
         if token and self.remote_base.startswith("http"):
             basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
             config[f"http.{self.remote_base}/.extraHeader"] = f"Authorization: Basic {basic}"

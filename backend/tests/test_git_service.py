@@ -119,6 +119,7 @@ def test_token_goes_to_env_not_argv(tmp_path: Path) -> None:
     expected = base64.b64encode(b"x-access-token:s3cret").decode()
     assert env[f"GIT_CONFIG_VALUE_{idx}"] == f"Authorization: Basic {expected}"
     assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env[f"GIT_CONFIG_VALUE_{keys['credential.helper']}"] == ""  # no keychain prompts
     assert "http.https://github.com/.extraHeader" not in svc._env(None).values()
 
 
@@ -127,3 +128,32 @@ def test_git_error_redacts_token(tmp_path: Path) -> None:
     with pytest.raises(GitError) as exc:
         svc.run(["rev-parse", "s3cret-token"], cwd=tmp_path, token="s3cret-token")
     assert "s3cret-token" not in str(exc.value)
+
+
+def test_auth_failure_fails_fast_instead_of_prompting(tmp_path: Path) -> None:
+    """A rejected token must fail at once, not wait on a credential helper or prompt."""
+    import http.server
+    import threading
+    import time
+
+    class Unauthorized(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="GitHub"')
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Unauthorized)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        svc = GitService(
+            tmp_path / "projects", remote_base=f"http://127.0.0.1:{server.server_port}"
+        )
+        started = time.monotonic()
+        with pytest.raises(GitError):
+            svc.clone_or_sync("acme", "private-repo", token="bad-token")
+        assert time.monotonic() - started < 15
+    finally:
+        server.shutdown()
