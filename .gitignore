@@ -4,6 +4,9 @@
 /issues/
 /backend/data/
 
+# Local planning notes (kept out of git)
+/IMPLEMENTATION.md
+
 # Secrets
 .env
 .env.*
