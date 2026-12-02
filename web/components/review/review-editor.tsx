@@ -324,6 +324,11 @@ function Editor({ doc }: { doc: ReviewDocument }) {
         <header className="space-y-2">
           <div className="flex items-start gap-3">
             <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-tight">{pr.title || `Pull request #${pr.number}`}</h1>
+            {pr.state !== "open" && (
+              <Badge variant="outline" className="capitalize">
+                PR {pr.state}
+              </Badge>
+            )}
             <StatusBadge status={doc.status} />
           </div>
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">

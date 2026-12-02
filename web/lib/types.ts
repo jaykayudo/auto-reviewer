@@ -107,6 +107,7 @@ export interface ReviewDocument {
     base_ref: string;
     head_ref: string;
     head_sha: string;
+    state: string; // open | closed | merged
     linked_issues: LinkedIssue[];
   };
   account: string | null;

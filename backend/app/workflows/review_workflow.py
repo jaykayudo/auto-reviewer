@@ -66,12 +66,16 @@ async def _review(
                 linked = await find_linked_issues(gh, ref.owner, ref.repo, ref.number, pull.body)
         except GitHubError as e:
             raise explain_github_error(e, what, account) from e
+        state = "merged" if pull.merged else pull.state
         info.update(
             title=pull.title,
             author=pull.author,
-            state=pull.state,
+            state=state,
             linked_issues=[f"{issue_label(i, ref.owner, ref.repo)} {i.title}" for i in linked],
         )
+
+    if state != "open":
+        await emit("notice", text=f"This pull request is {state}. Reviewing it anyway.")
 
     async with step(emit, "agent_setup", "Prepare agent") as info:
         runner = resolve_runner(ws, runner)

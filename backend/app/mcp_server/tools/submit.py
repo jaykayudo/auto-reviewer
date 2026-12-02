@@ -121,6 +121,7 @@ def register(mcp: MCPServer, ctx: ServerContext) -> None:
                 base_ref=pull.base_ref,
                 head_ref=pull.head_ref,
                 head_sha=d.head_sha,
+                state="merged" if pull.merged else pull.state,
             ),
             account=ctx.account,
             agent=ctx.agent_info(),

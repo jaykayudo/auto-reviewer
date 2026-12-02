@@ -123,6 +123,7 @@ class PRInfo(BaseModel):
     base_ref: str
     head_ref: str
     head_sha: str
+    state: str = "open"  # open | closed | merged
     linked_issues: list[LinkedIssue] = Field(default_factory=list)
 
 

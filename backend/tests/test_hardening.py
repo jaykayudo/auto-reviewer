@@ -12,8 +12,8 @@ from app.core.workspace import Workspace
 from app.runs.events import Emitter
 from app.workflows.common import WorkflowError, explain_git_error, explain_github_error
 from app.workflows.review_workflow import run_review
-from tests.conftest import API
-from tests.test_workflows import Recorder, runner
+from tests.conftest import API, PR_URL
+from tests.test_workflows import REVIEW, Recorder, runner
 
 
 def test_explain_github_errors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -71,3 +71,27 @@ async def test_missing_pr_gives_actionable_message(ws: Workspace, gh: respx.Rout
             runner=runner(ws, [("text", "x")]),
         )
     assert "@bob's token" in rec.of("run.failed")[0]["error"]
+
+
+async def test_merged_pr_is_reviewed_with_a_notice(ws: Workspace, gh: respx.Router) -> None:
+    original = await _get(f"{API}/repos/acme/widgets/pulls/7")  # served by the gh mock
+    merged = {**original, "state": "closed", "merged": True}
+    gh.get(f"{API}/repos/acme/widgets/pulls/7").mock(return_value=httpx.Response(200, json=merged))
+    rec = Recorder()
+    entry = await run_review(
+        ws,
+        run_id="run_m",
+        pr_url=PR_URL,
+        account="bob",
+        emit=Emitter("run_m", rec),
+        runner=runner(ws, [("tool", ("submit_review", REVIEW)), ("text", "ok")]),
+    )
+    assert any("is merged" in d["text"] for d in rec.of("notice"))
+    from app.core.review_files import load_review
+
+    assert load_review(ws.abs(entry.file)).pr.state == "merged"
+
+
+async def _get(url: str) -> dict:
+    async with httpx.AsyncClient() as c:
+        return (await c.get(url)).json()
