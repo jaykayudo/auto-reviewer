@@ -152,6 +152,7 @@ def test_review_task_without_diff_asks_for_per_file() -> None:
         diff_chars=999_999,
         instructions=None,
         linked_issues=[],
+        more_files=0,
     )
     assert "too large to include (999999 characters)" in text
     assert "this PR is **closed**" in text

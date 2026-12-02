@@ -95,3 +95,27 @@ async def test_merged_pr_is_reviewed_with_a_notice(ws: Workspace, gh: respx.Rout
 async def _get(url: str) -> dict:
     async with httpx.AsyncClient() as c:
         return (await c.get(url)).json()
+
+
+async def test_huge_pr_file_list_is_capped(ws: Workspace, gh: respx.Router, monkeypatch) -> None:
+    import app.workflows.review_workflow as rw
+
+    monkeypatch.setattr(rw, "MAX_PROMPT_FILES", 1)
+    seen: list[str] = []
+    r = runner(ws, [("tool", ("submit_review", REVIEW)), ("text", "ok")])
+    original = r.run
+
+    async def spy(task, emit):
+        seen.append(task.user_prompt)
+        return await original(task, emit)
+
+    r.run = spy  # type: ignore[method-assign]
+    await run_review(
+        ws,
+        run_id="run_h",
+        pr_url=PR_URL,
+        account="bob",
+        emit=Emitter("run_h", Recorder()),
+        runner=r,
+    )
+    assert "… and 1 more files: call `list_changed_files`" in seen[0]

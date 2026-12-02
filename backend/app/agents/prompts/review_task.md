@@ -29,6 +29,8 @@ asks for, and point out anything it misses or gets wrong.
 {% for f in files -%}
 - `{{ f.path }}` ({{ f.status }}{% if f.old_path %} from `{{ f.old_path }}`{% endif %}, +{{ f.additions }} -{{ f.deletions }}{% if f.is_binary %}, binary{% endif %}){% if f.excluded %} (generated/lockfile, skip unless relevant){% endif %}
 {% endfor %}
+{% if more_files %}- … and {{ more_files }} more files: call `list_changed_files` for the full list.
+{% endif %}
 {% if diff %}
 ## Annotated diff
 

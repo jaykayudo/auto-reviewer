@@ -29,6 +29,11 @@ from app.workflows.common import (
 )
 
 
+# Very large PRs: list at most this many files in the prompt (the agent can still
+# fetch the full list and every file's diff with tools).
+MAX_PROMPT_FILES = 300
+
+
 async def run_review(
     ws: Workspace,
     *,
@@ -136,7 +141,8 @@ async def _review(
                 head_ref=pull.head_ref,
                 state="merged" if pull.merged else pull.state,
                 body=neutralize_tag(pull.body, "pr_description"),
-                files=parsed.files,
+                files=parsed.files[:MAX_PROMPT_FILES],
+                more_files=max(0, len(parsed.files) - MAX_PROMPT_FILES),
                 diff=parsed.annotated() if size <= settings.review_max_diff_chars else None,
                 diff_chars=size,
                 instructions=instructions,
