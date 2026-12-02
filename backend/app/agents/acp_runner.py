@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import os
 import shutil
+import signal
 import sys
 from collections import deque
 from collections.abc import Awaitable
@@ -40,8 +41,10 @@ from acp.schema import (
 from acp.stdio import spawn_agent_process
 
 from app.agents.acp_client import AcpClient
+from app.agents.acp_hardening import Hardening, hardening_for
 from app.agents.base import AgentError, AgentResult, AgentTask, has_submission
 from app.config import BACKEND_DIR
+from app.core.drafts import discard_run_drafts
 from app.core.workspace import Workspace
 from app.mcp_server.server import SERVER_NAME
 from app.runs.events import Emitter
@@ -62,6 +65,22 @@ AGENT_ENV_PASSTHROUGH = (
     "NVM_DIR",
 )
 STDIO_LIMIT = 16 * 1024 * 1024
+# Start the agent as the leader of a new process group, so stopping it also stops
+# everything it started (a command it ran must not outlive the run).
+SETSID_EXEC = "import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])"
+
+
+class ExecutionBlockedError(AgentError):
+    """The agent tried to execute something. The run is aborted, never resumed."""
+
+
+def _kill_group(pid: int | None) -> None:
+    if pid is None or os.name != "posix":
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, signal.SIGKILL)
+
+
 STDERR_LINES = 40
 
 
@@ -130,6 +149,12 @@ class ACPRunner:
             env=[EnvVariable(name=k, value=v) for k, v in env.items()],
         )
 
+    def _launch(self, hardening: Hardening) -> list[str]:
+        command = [*self.command, *hardening.extra_args]
+        if shutil.which(command[0]) is None and not Path(command[0]).is_file():
+            raise AgentError(f"ACP agent command not found: {command[0]}")
+        return [sys.executable, "-c", SETSID_EXEC, *command] if os.name == "posix" else command
+
     async def run(self, task: AgentTask, emit: Emitter) -> AgentResult:
         removed = neutralize_agent_configs(task.project_path)
         if removed:
@@ -140,31 +165,44 @@ class ACPRunner:
             )
         workdir = self.ws.store.path.parent / "acp"
         workdir.mkdir(parents=True, exist_ok=True)
+        hardening = hardening_for(self.agent, workdir)
+        await emit("notice", text=f"Read-only gate: {hardening.note}")
+        launch = self._launch(hardening)
         client = AcpClient(emit, task.project_path)
         stderr: deque[str] = deque(maxlen=STDERR_LINES)
+        pid: int | None = None
 
         try:
             async with asyncio.timeout(self.timeout_s):
                 async with spawn_agent_process(
                     client,
-                    self.command[0],
-                    *self.command[1:],
-                    env=_agent_env(self.extra_env),
+                    launch[0],
+                    *launch[1:],
+                    env=_agent_env({**hardening.env, **(self.extra_env or {})}),
                     cwd=workdir,
                     transport_kwargs={"limit": STDIO_LIMIT},
                 ) as (conn, proc):
+                    pid = proc.pid
                     drain = asyncio.create_task(_drain(proc.stderr, stderr))
                     try:
                         session = _Session(conn, proc, task, emit, client, self, stderr)
-                        return await session.run()
+                        return await session.run(hardening.session_meta)
                     finally:
                         drain.cancel()
-        except FileNotFoundError as e:
-            raise AgentError(f"ACP agent command not found: {self.command[0]}") from e
+        except ExecutionBlockedError:
+            discarded = discard_run_drafts(self.ws, task.run_id)
+            await emit(
+                "notice",
+                text=f"Run aborted: the agent tried to execute {client.violation!r}. "
+                + (f"Discarded draft(s): {', '.join(discarded)}." if discarded else ""),
+            )
+            raise
         except TimeoutError as e:
             raise AgentError(f"The agent timed out after {int(self.timeout_s)}s") from e
         except RequestError as e:
             raise AgentError(f"ACP agent error: {e}{_tail(stderr)}") from e
+        finally:
+            _kill_group(pid)  # nothing the agent started may outlive the run
 
 
 async def _drain(stream: asyncio.StreamReader | None, sink: deque[str]) -> None:
@@ -192,16 +230,33 @@ class _Session:
         self.stderr: deque[str] = stderr
         self.session_id: str | None = None
 
+    def _blocked(self) -> ExecutionBlockedError:
+        _kill_group(self.proc.pid)
+        return ExecutionBlockedError(
+            f"The agent tried to execute {self.client.violation!r}; agents may only read code. "
+            "The run was stopped."
+        )
+
     async def call[T](self, coro: Awaitable[T]) -> T:
-        """Await an ACP request, failing fast if the agent process exits meanwhile."""
+        """Await an ACP request, failing fast if the agent process exits or trips the
+        execution gate meanwhile."""
+        if self.client.violation:
+            raise self._blocked()
         request = asyncio.ensure_future(coro)
         exited = asyncio.ensure_future(self.proc.wait())
+        tripped = asyncio.ensure_future(self.client.violation_event.wait())
+        waiters = {request, exited, tripped}
         try:
-            done, _ = await asyncio.wait({request, exited}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError:
-            request.cancel()
-            exited.cancel()
+            for w in waiters:
+                w.cancel()
             raise
+        if tripped in done or self.client.violation:
+            for w in waiters:
+                w.cancel()
+            raise self._blocked()
+        tripped.cancel()
         if request in done:
             exited.cancel()
             try:
@@ -218,7 +273,7 @@ class _Session:
             f"The agent exited unexpectedly (code {self.proc.returncode}){_tail(self.stderr)}"
         )
 
-    async def run(self) -> AgentResult:
+    async def run(self, session_meta: dict[str, Any]) -> AgentResult:
         init: InitializeResponse = await self.call(
             self.conn.initialize(
                 protocol_version=PROTOCOL_VERSION,
@@ -245,6 +300,7 @@ class _Session:
                     cwd=str(self.task.project_path),
                     mcp_servers=[self.runner._mcp_server(self.task)],
                     **kwargs,
+                    **session_meta,
                 )
             )
         except RequestError as e:

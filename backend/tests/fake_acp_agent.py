@@ -2,6 +2,7 @@
 
 Env:
   FAKE_ACP_SCENARIO  review | native_system | lazy | never | crash | auth | hang
+                     | exec_asked | exec_unasked
   FAKE_ACP_REPORT    path of a JSON file recording what the agent observed
   FAKE_ACP_SUBMIT    JSON {"tool": ..., "args": {...}} called on our MCP server
 
@@ -55,6 +56,9 @@ class FakeAgent:
         self.cancelled = asyncio.Event()
         self.report: dict[str, Any] = {
             "env_keys": sorted(os.environ),
+            "argv": sys.argv[1:],
+            "codex_config": os.environ.get("CODEX_CONFIG"),
+            "codex_mode": os.environ.get("INITIAL_AGENT_MODE"),
             "process_cwd": os.getcwd(),
             "prompts": [],
             "permissions": {},
@@ -89,6 +93,8 @@ class FakeAgent:
         self.report["session_cwd"] = cwd
         self.report["system_prompt"] = sp.content[0].text if sp else None
         self.report["mcp_args"] = self.mcp.args if self.mcp else None
+        # the SDK spreads _meta keys into kwargs
+        self.report["session_meta"] = {"claudeCode": kwargs.get("claudeCode")}
         self.save()
         return NewSessionResponse(session_id="s1")
 
@@ -113,10 +119,6 @@ class FakeAgent:
         self.report["permissions"][key] = getattr(res.outcome, "option_id", res.outcome.outcome)
 
     async def probe(self) -> None:
-        await self.ask(
-            "shell",
-            ToolCallUpdate(tool_call_id="p1", kind="execute", title="rm -rf ~  # auto-reviewer"),
-        )
         await self.ask(
             "our_tool",
             ToolCallUpdate(
@@ -193,6 +195,33 @@ class FakeAgent:
         if SCENARIO == "hang":
             await self.cancelled.wait()
             return PromptResponse(stop_reason="cancelled")
+        if SCENARIO == "exec_asked":
+            await self.ask(
+                "shell",
+                ToolCallUpdate(
+                    tool_call_id="x1", kind="execute", title="npm test  # auto-reviewer"
+                ),
+            )
+        if SCENARIO == "exec_unasked":
+            # An agent that runs a command on its own (e.g. a saved allow-rule): it only
+            # reports the tool call. Start a real child to prove the group is killed.
+            child = await asyncio.create_subprocess_exec("sleep", "120")
+            self.report["child_pid"] = child.pid
+            self.save()
+            await self.conn.session_update(
+                session_id="s1",
+                update=ToolCallStart(
+                    session_update="tool_call",
+                    tool_call_id="x2",
+                    title="python setup.py test",
+                    kind="execute",
+                    status="in_progress",
+                ),
+            )
+        if SCENARIO.startswith("exec_"):
+            await self.submit()  # would-be draft; must be discarded
+            await asyncio.sleep(30)
+            return PromptResponse(stop_reason="end_turn")
 
         await self.say("Reviewing the change. ")
         if SCENARIO in ("review", "native_system") or (SCENARIO == "lazy" and n == 2):

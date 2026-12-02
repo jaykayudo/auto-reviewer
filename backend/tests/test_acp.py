@@ -196,11 +196,10 @@ async def test_acp_review_end_to_end(
     assert entry is not None and entry.agent == "acp:fake" and entry.account == "bob"
     assert load_review(ws.abs(entry.file)).files[0].comments[0].body == "doc"
     assert result.usage["input_tokens"] == 20 and result.usage["prompts"] == 1
-    assert result.usage["denied_tools"] == 2
+    assert result.usage["denied_tools"] == 1
 
     report = json.loads(report_path.read_text())
     assert report["permissions"] == {
-        "shell": "deny",
         "our_tool": "allow",
         "read_outside": "deny",
         "read_inside": "allow",
@@ -226,7 +225,8 @@ async def test_acp_review_end_to_end(
     assert not (path / ".claude").exists() and not (path / ".mcp.json").exists()
     notices = [d["text"] for d in rec.of("notice")]
     assert any(".claude, .mcp.json" in n for n in notices)
-    assert any("Denied execute tool" in n for n in notices)
+    assert any("Denied read tool" in n for n in notices)
+    assert any("Read-only gate: custom agent" in n for n in notices)
     assert "Reviewing the change." in "".join(d["text"] for d in rec.of("agent.message"))
     assert rec.of("tool.call")[0]["name"] == "submit_review"
     assert rec.of("tool.result")[0]["ok"] is True
@@ -320,3 +320,78 @@ async def test_app_tool_names_match_mcp_app_profile(ws: Workspace) -> None:
 )
 def test_policy_matches_bare_tool_names(title: str, kind: str | None, allowed: bool) -> None:
     assert is_allowed(ToolCallUpdate(tool_call_id="1", kind=kind, title=title), ROOT) is allowed
+
+
+# ── the hard gate: agents may read code, never run it ──────────────────────────
+
+
+def _alive(pid: int) -> bool:
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("scenario", ["exec_asked", "exec_unasked"])
+async def test_execution_attempt_aborts_run_and_discards_drafts(
+    ws: Workspace, tmp_path: Path, github_api: str, scenario: str
+) -> None:
+    path = prepare(ws)
+    rec = Recorder()
+    r, report_path = runner(ws, tmp_path, scenario)
+    with pytest.raises(AgentError, match="tried to execute"):
+        await r.run(task_for(path), Emitter("run_acp", rec))
+
+    assert ws.store.find_review_by_run("run_acp") is None
+    assert not list((ws.reviews_dir).rglob("*.json"))
+    assert any("Run aborted" in d["text"] for d in rec.of("notice"))
+    report = json.loads(report_path.read_text())
+    if scenario == "exec_unasked":
+        await asyncio.sleep(0.2)
+        assert not _alive(report["child_pid"]), "a command the agent started outlived the run"
+
+
+def test_gate_configuration_per_agent(tmp_path: Path) -> None:
+    from app.agents.acp_hardening import hardening_for
+
+    claude = hardening_for("claude-code", tmp_path).session_meta["claudeCode"]["options"]
+    assert claude["tools"] == ["Read", "Grep", "Glob"]
+    assert "Bash" in claude["disallowedTools"] and claude["settingSources"] == []
+    assert claude["allowDangerouslySkipPermissions"] is False
+
+    gemini = hardening_for("gemini", tmp_path)
+    assert gemini.extra_args[:1] == ["--admin-policy"]
+    policy = Path(gemini.extra_args[1]).read_text()
+    assert 'toolName = "*"\ndecision = "deny"' in policy
+    assert 'mcpName = "auto-reviewer"' in policy and "run_shell_command" not in policy
+
+    codex = json.loads(hardening_for("codex", tmp_path).env["CODEX_CONFIG"])
+    assert codex["features"]["shell_tool"] is False and codex["features"]["unified_exec"] is False
+    assert codex["sandbox_mode"] == "read-only" and codex["approval_policy"] == "untrusted"
+
+
+@pytest.mark.parametrize("agent", ["claude-code", "gemini", "codex"])
+async def test_gate_reaches_the_agent(
+    ws: Workspace, tmp_path: Path, github_api: str, agent: str
+) -> None:
+    path = prepare(ws)
+    report_path = tmp_path / "report.json"
+    env = {
+        "FAKE_ACP_SCENARIO": "review",
+        "FAKE_ACP_REPORT": str(report_path),
+        "FAKE_ACP_SUBMIT": json.dumps({"tool": "submit_review", "args": REVIEW}),
+    }
+    r = ACPRunner(ws, agent, [sys.executable, str(FAKE_AGENT)], extra_env=env)
+    await r.run(task_for(path), Emitter("run_acp", Recorder()))
+    report = json.loads(report_path.read_text())
+    if agent == "claude-code":
+        assert report["session_meta"]["claudeCode"]["options"]["tools"] == ["Read", "Grep", "Glob"]
+    elif agent == "gemini":
+        assert report["argv"][0] == "--admin-policy"
+        assert report["argv"][2:] == ["--approval-mode", "default"]
+    else:
+        assert json.loads(report["codex_config"])["features"]["shell_tool"] is False
+        assert report["codex_mode"] == "read-only"

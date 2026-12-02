@@ -8,6 +8,7 @@
 - ``session/update``: turned into run events for the UI.
 """
 
+import asyncio
 import re
 from pathlib import Path
 from typing import Any
@@ -136,6 +137,15 @@ class AcpClient:
         self.usage: dict[str, Any] = {}
         self.denied: list[str] = []
         self._tool_names: dict[str, str] = {}
+        self._tool_kinds: dict[str, str | None] = {}
+        # Tripwire: set when the agent tries to execute anything (asked or not).
+        self.violation: str | None = None
+        self.violation_event = asyncio.Event()
+
+    def _trip_if_exec(self, kind: str | None, what: str) -> None:
+        if kind == "execute" and self.violation is None:
+            self.violation = what
+            self.violation_event.set()
 
     # ── permissions ────────────────────────────────────────────────────────────
 
@@ -146,9 +156,10 @@ class AcpClient:
         options: list[PermissionOption],
         **kwargs: Any,
     ) -> RequestPermissionResponse:
+        what = tool_call.title or tool_call.name or tool_call.tool_call_id
+        self._trip_if_exec(tool_call.kind, what)
         allow = is_allowed(tool_call, self.root)
         if not allow:
-            what = tool_call.title or tool_call.name or tool_call.tool_call_id
             self.denied.append(what)
             await self.emit("notice", text=f"Denied {tool_call.kind or 'unknown'} tool: {what}")
         return choose_option(options, allow)
@@ -199,6 +210,8 @@ class AcpClient:
         elif isinstance(update, ToolCallStart):
             name = update.name or update.title
             self._tool_names[update.tool_call_id] = name
+            self._tool_kinds[update.tool_call_id] = update.kind
+            self._trip_if_exec(update.kind, name)
             await self.emit(
                 "tool.call",
                 id=update.tool_call_id,
@@ -209,6 +222,8 @@ class AcpClient:
             if update.status in ("completed", "failed"):
                 await self._tool_result(update)
         elif isinstance(update, ToolCallProgress):
+            kind = update.kind or self._tool_kinds.get(update.tool_call_id)
+            self._trip_if_exec(kind, update.title or update.name or update.tool_call_id)
             if update.status in ("completed", "failed"):
                 await self._tool_result(update)
         elif isinstance(update, AgentPlanUpdate):
