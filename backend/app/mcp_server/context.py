@@ -43,7 +43,7 @@ class ServerContext:
 
     @classmethod
     def from_env(cls, ws: Workspace | None = None) -> "ServerContext":
-        ws = ws or Workspace.default()
+        ws = ws or Workspace.from_env()
         profile = os.environ.get("AUTO_REVIEWER_PROFILE", "addon")
         if profile not in ("app", "addon"):
             raise ValueError(f"AUTO_REVIEWER_PROFILE must be 'app' or 'addon', got {profile!r}")

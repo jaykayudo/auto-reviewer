@@ -1,5 +1,6 @@
 """Async GitHub REST client (httpx). No ``gh`` CLI involved."""
 
+import os
 import re
 from datetime import datetime
 from typing import Any, Self
@@ -124,13 +125,14 @@ class Repository(BaseModel):
 
 class GitHubClient:
     """Use as ``async with GitHubClient(token) as gh: ...``. ``token`` may be None
-    for anonymous (public, low rate-limit) access."""
+    for anonymous (public, low rate-limit) access. ``GITHUB_API_URL`` overrides the
+    API base (e.g. GitHub Enterprise ``https://host/api/v3``)."""
 
     def __init__(
         self,
         token: str | None,
         *,
-        base_url: str = API_URL,
+        base_url: str | None = None,
         timeout: float = 30.0,
         max_pages: int = 20,
     ) -> None:
@@ -141,6 +143,7 @@ class GitHubClient:
         }
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        base_url = base_url or os.environ.get("GITHUB_API_URL") or API_URL
         self._http = httpx.AsyncClient(base_url=base_url, headers=headers, timeout=timeout)
         self._max_pages = max_pages
 
