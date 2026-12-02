@@ -17,7 +17,8 @@ export function ReviewHome() {
   const qc = useQueryClient();
   const runId = useSearchParams().get("run");
   const start = useMutation({
-    mutationFn: ({ url, instructions }: { url: string; instructions?: string }) => api.reviews.start(url, instructions),
+    mutationFn: ({ url, instructions, apiOnly }: { url: string; instructions?: string; apiOnly: boolean }) =>
+      api.reviews.start(url, instructions, apiOnly),
     onSuccess: ({ run_id }) => {
       qc.invalidateQueries({ queryKey: ["runs"] });
       router.push(`/review?run=${run_id}`);
@@ -38,7 +39,12 @@ export function ReviewHome() {
       invalidMessage="That doesn't look like a GitHub pull request link."
       submitLabel="Review"
       pending={start.isPending}
-      onSubmit={(url, instructions) => start.mutate({ url, instructions })}
+      option={{
+        label: "API only (no clone)",
+        description:
+          "Read the pull request through the GitHub API instead of cloning the repository. Useful for very large repositories; slower, and code search is limited to the default branch.",
+      }}
+      onSubmit={(url, instructions, apiOnly) => start.mutate({ url, instructions, apiOnly })}
     />
   );
 }

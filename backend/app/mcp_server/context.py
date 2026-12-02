@@ -28,6 +28,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from app.core.accounts import resolve_token
 from app.core.github_client import GitHubClient, PullRequest
 from app.core.models import AgentInfo
+from app.core.remote_repo import ENV_VAR as REMOTE_ENV
+from app.core.remote_repo import RemoteRepo, RemoteTarget
 from app.core.url_parser import PRRef
 from app.core.workspace import Workspace
 
@@ -42,6 +44,9 @@ class ServerContext:
     run_id: str | None = None
     fixed_account: str | None = None  # None → follow the active account in data.json
     agent: str = "mcp:addon"
+    # API-only review: this PR is read through the GitHub API instead of a clone
+    remote: RemoteTarget | None = None
+    _remote_repo: RemoteRepo | None = None
     _pr_cache: dict[PRRef, tuple[float, PullRequest]] = field(default_factory=dict)
 
     @classmethod
@@ -56,6 +61,7 @@ class ServerContext:
             run_id=os.environ.get("AUTO_REVIEWER_RUN_ID") or None,
             fixed_account=os.environ.get("AUTO_REVIEWER_ACCOUNT") or None,
             agent=os.environ.get("AUTO_REVIEWER_AGENT") or "mcp:addon",
+            remote=RemoteTarget.from_env(r) if (r := os.environ.get(REMOTE_ENV)) else None,
         )
 
     @property
@@ -94,6 +100,15 @@ class ServerContext:
             pr = await gh.get_pull(ref.owner, ref.repo, ref.number)
         self._pr_cache[ref] = (now, pr)
         return pr
+
+    def is_remote(self, project: str) -> bool:
+        return self.remote is not None and project == self.remote.slug
+
+    def remote_repo(self) -> RemoteRepo:
+        assert self.remote is not None
+        if self._remote_repo is None:
+            self._remote_repo = RemoteRepo(self.remote, self.token)
+        return self._remote_repo
 
     def project_dir(self, project: str) -> Path:
         """Path of a cloned project; raises a model-readable error if it isn't cloned."""

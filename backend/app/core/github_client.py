@@ -4,6 +4,7 @@ import os
 import re
 from datetime import UTC, datetime
 from typing import Any, Self
+from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel
@@ -311,6 +312,58 @@ class GitHubClient:
             )
             for n in nodes
         ]
+
+    # ── repository content (API-only review mode) ─────────────────────────────
+
+    async def compare_diff(self, owner: str, repo: str, base: str, head: str) -> str:
+        """Unified diff of ``head`` against its merge base with ``base`` (three-dot),
+        the same diff ``git diff base...head`` gives."""
+        res = await self._request(
+            "GET",
+            f"/repos/{owner}/{repo}/compare/{base}...{head}",
+            headers={"Accept": "application/vnd.github.diff"},
+        )
+        return res.text
+
+    async def list_pull_files(self, owner: str, repo: str, number: int) -> list[dict[str, Any]]:
+        """Changed files with per-file patches (up to 3,000 files; very large files
+        come without a patch)."""
+        return await self._get_paginated(f"/repos/{owner}/{repo}/pulls/{number}/files")
+
+    async def get_file_text(self, owner: str, repo: str, path: str, ref: str) -> str:
+        """A file's content at ``ref`` (raw)."""
+        res = await self._request(
+            "GET",
+            f"/repos/{owner}/{repo}/contents/{quote(path)}",
+            params={"ref": ref},
+            headers={"Accept": "application/vnd.github.raw"},
+        )
+        return res.content.decode("utf-8", errors="replace")
+
+    async def get_tree(self, owner: str, repo: str, ref: str) -> tuple[list[dict[str, Any]], bool]:
+        """All entries of the tree at ``ref`` and whether GitHub truncated the list."""
+        data = await self._get(f"/repos/{owner}/{repo}/git/trees/{ref}", recursive="1")
+        return data.get("tree", []), bool(data.get("truncated"))
+
+    async def list_commits(
+        self, owner: str, repo: str, ref: str, path: str | None = None, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"sha": ref, "per_page": min(limit, 100)}
+        if path:
+            params["path"] = path
+        return (await self._get(f"/repos/{owner}/{repo}/commits", **params))[:limit]
+
+    async def search_code(
+        self, owner: str, repo: str, text: str, limit: int = 30
+    ) -> list[dict[str, Any]]:
+        """GitHub code search (literal text, default branch only, needs a token)."""
+        res = await self._request(
+            "GET",
+            "/search/code",
+            params={"q": f'"{text}" repo:{owner}/{repo}', "per_page": min(limit, 100)},
+            headers={"Accept": "application/vnd.github.text-match+json"},
+        )
+        return res.json().get("items", [])[:limit]
 
     # ── issues ─────────────────────────────────────────────────────────────────
 

@@ -1,6 +1,12 @@
 Review this pull request: {{ pr_url }}
 
+{% if api_only -%}
+- Repository: {{ owner }}/{{ repo }} (project `{{ project }}`, PR head `{{ head_sha[:12] }}`). **No local copy:**
+  `read_file`, `list_files` and `git_log` fetch from GitHub at the PR head; `search_code` only does literal
+  text search on the default branch. Read the files you need directly.
+{% else -%}
 - Repository: {{ owner }}/{{ repo }} (project `{{ project }}`, checked out at the PR head `{{ head_sha[:12] }}`)
+{% endif -%}
 - Title: {{ title }}
 - Author: {{ author or "unknown" }}
 - Branches: `{{ base_ref }}` ← `{{ head_ref }}`

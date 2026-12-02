@@ -196,11 +196,12 @@ function RegenerateDialog({ id, open, onOpenChange }: { id: string; open: boolea
   const router = useRouter();
   const qc = useQueryClient();
   const [instructions, setInstructions] = useState("");
+  const [apiOnly, setApiOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
     try {
-      const { run_id } = await api.reviews.regenerate(id, instructions.trim() || undefined);
+      const { run_id } = await api.reviews.regenerate(id, instructions.trim() || undefined, apiOnly);
       qc.invalidateQueries({ queryKey: ["runs"] });
       router.push(`/review?run=${run_id}`);
     } catch (e) {
@@ -224,6 +225,10 @@ function RegenerateDialog({ id, open, onOpenChange }: { id: string; open: boolea
           onChange={(e) => setInstructions(e.target.value)}
           rows={4}
         />
+        <label className="flex cursor-pointer items-center gap-3 text-sm">
+          <Switch checked={apiOnly} onCheckedChange={setApiOnly} />
+          API only (read through the GitHub API, no clone)
+        </label>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
           <Button onClick={run} disabled={busy}>
@@ -346,6 +351,11 @@ function Editor({ doc }: { doc: ReviewDocument }) {
             <span>
               {doc.agent ? `${doc.agent.mode}:${doc.agent.name}` : "agent"} · {timeAgo(doc.created_at)}
             </span>
+            {doc.api_only && (
+              <Badge variant="outline" title="Reviewed through the GitHub API, without a local clone">
+                API only
+              </Badge>
+            )}
           </p>
           {pr.linked_issues.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs">

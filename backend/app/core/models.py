@@ -178,6 +178,7 @@ class ReviewDocument(BaseModel):
     account: str | None = None
     agent: AgentInfo | None = None
     instructions: str | None = None
+    api_only: bool = False  # reviewed through the GitHub API, without a local clone
     created_at: datetime = Field(default_factory=utc_now)
     status: ItemStatus = "draft"
     general: GeneralReview

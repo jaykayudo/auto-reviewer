@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from app.core.remote_repo import RemoteTarget
 from app.core.workspace import Workspace
 from app.runs.events import Emitter
 
@@ -22,6 +23,7 @@ class AgentTask:
     system_prompt: str
     user_prompt: str
     nudge_prompt: str  # sent once if the agent finishes without submitting
+    remote: RemoteTarget | None = None  # API-only review: read the PR through the GitHub API
 
 
 @dataclass

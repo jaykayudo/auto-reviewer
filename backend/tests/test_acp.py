@@ -15,7 +15,7 @@ from app.agents.base import AgentError, AgentTask
 from app.core.review_files import load_review
 from app.core.workspace import Workspace
 from app.runs.events import Emitter, RunEvent
-from tests.conftest import PR_URL, FakeRemote
+from tests.conftest import PR_URL, FakeRemote, git
 
 FAKE_AGENT = Path(__file__).parent / "fake_acp_agent.py"
 REVIEW = {
@@ -117,11 +117,21 @@ def github_api(fake_remote: FakeRemote, monkeypatch: pytest.MonkeyPatch) -> Iter
         "head": {"ref": "feature", "sha": fake_remote.pr_head_sha, "repo": None},
     }
 
+    work = fake_remote.work
+    diff = git(
+        work, "diff", "--no-color", "-M", f"{fake_remote.main_sha}...{fake_remote.pr_head_sha}"
+    )
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
-            body = json.dumps(pull if self.path == "/repos/acme/widgets/pulls/7" else {}).encode()
-            self.send_response(200 if self.path.endswith("/pulls/7") else 404)
-            self.send_header("Content-Type", "application/json")
+            if self.path.startswith("/repos/acme/widgets/compare/main..."):
+                code, ctype, body = 200, "text/plain", (diff + "\n").encode()
+            elif self.path == "/repos/acme/widgets/pulls/7":
+                code, ctype, body = 200, "application/json", json.dumps(pull).encode()
+            else:
+                code, ctype, body = 404, "application/json", b"{}"
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
             self.end_headers()
             self.wfile.write(body)
 
@@ -395,3 +405,24 @@ async def test_gate_reaches_the_agent(
     else:
         assert json.loads(report["codex_config"])["features"]["shell_tool"] is False
         assert report["codex_mode"] == "read-only"
+
+
+async def test_acp_api_only_review(
+    ws: Workspace, tmp_path: Path, github_api: str, fake_remote: FakeRemote
+) -> None:
+    """API-only: the MCP subprocess gets the remote target and reads the diff from the
+    API; the agent's workspace is an empty folder and nothing is cloned."""
+    from app.core.remote_repo import RemoteTarget
+
+    empty = tmp_path / "empty-workspace"
+    empty.mkdir()
+    task = task_for(empty)
+    task.remote = RemoteTarget("acme", "widgets", 7, fake_remote.pr_head_sha, "main")
+    r, report_path = runner(ws, tmp_path, "submit_only")
+    await r.run(task, Emitter("run_acp", Recorder()))
+
+    report = json.loads(report_path.read_text())
+    assert report["submits"][0]["error"] is False, report["submits"]
+    entry = ws.store.find_review_by_run("run_acp")
+    assert entry is not None
+    assert not (ws.projects_dir / "acme_widgets").exists()

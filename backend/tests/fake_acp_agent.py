@@ -1,7 +1,7 @@
 """A scriptable ACP agent for tests, built on the same SDK as real agents.
 
 Env:
-  FAKE_ACP_SCENARIO  review | native_system | lazy | never | crash | auth | hang
+  FAKE_ACP_SCENARIO  review | submit_only | native_system | lazy | never | crash | auth | hang
                      | exec_asked | exec_unasked
   FAKE_ACP_REPORT    path of a JSON file recording what the agent observed
   FAKE_ACP_SUBMIT    JSON {"tool": ..., "args": {...}} called on our MCP server
@@ -224,8 +224,10 @@ class FakeAgent:
             return PromptResponse(stop_reason="end_turn")
 
         await self.say("Reviewing the change. ")
-        if SCENARIO in ("review", "native_system") or (SCENARIO == "lazy" and n == 2):
-            if n == 1:
+        if SCENARIO in ("review", "native_system", "submit_only") or (
+            SCENARIO == "lazy" and n == 2
+        ):
+            if n == 1 and SCENARIO != "submit_only":
                 await self.probe()
             await self.conn.session_update(
                 session_id="s1",

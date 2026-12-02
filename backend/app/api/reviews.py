@@ -5,12 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api.deps import RunnerFactory, get_runner_factory, get_runs, get_workspace
-from app.core.accounts import require_token
+from app.core.accounts import require_token, resolve_token
 from app.core.diff_parser import parse_diff
 from app.core.drafts import DraftLockedError, load_review_draft, update_review_draft
 from app.core.git_service import GitError
+from app.core.github_client import GitHubError
 from app.core.models import ItemStatus, ReviewDocument, ReviewEntry, ReviewEvent, Severity
 from app.core.publishing import PublishResult, publish_review
+from app.core.remote_repo import RemoteRepo, RemoteTarget
 from app.core.url_parser import parse_pr_url, project_slug
 from app.core.workspace import Workspace
 from app.runs.manager import RunManager
@@ -23,6 +25,7 @@ class StartIn(BaseModel):
     url: str
     instructions: str | None = None
     account: str | None = None  # default: the active account
+    api_only: bool = False  # reviews only: read through the GitHub API, no clone
 
 
 class StartOut(BaseModel):
@@ -88,6 +91,7 @@ def start_review_run(
     url: str,
     account: str | None,
     instructions: str | None,
+    api_only: bool = False,
 ) -> StartOut:
     ref = parse_pr_url(url)  # 422 before anything starts
 
@@ -100,6 +104,7 @@ def start_review_run(
             emit=emit,
             instructions=instructions,
             runner=runner_factory(ws),
+            api_only=api_only,
         )
 
     return StartOut(run_id=runs.start("review", ref.url, account, work).id)
@@ -113,7 +118,9 @@ async def start(
     runner_factory: RunnerFactory = Depends(get_runner_factory),
 ) -> StartOut:
     account = body.account or ws.store.read().active_account
-    return start_review_run(ws, runs, runner_factory, body.url, account, body.instructions)
+    return start_review_run(
+        ws, runs, runner_factory, body.url, account, body.instructions, body.api_only
+    )
 
 
 @router.get("")
@@ -143,14 +150,24 @@ async def snippets(review_id: str, ws: Workspace = Depends(get_workspace)) -> Sn
     _, doc, _ = load_review_draft(ws, review_id)
     pr = doc.pr
     path = ws.project_path(project_slug(pr.owner, pr.repo))
-    if not (path / ".git").is_dir():
-        return Snippets(available=False, snippets={})
-    try:
-        text = await anyio.to_thread.run_sync(
-            ws.git.diff, path, f"origin/{pr.base_ref}", pr.head_sha
-        )
-    except GitError:
-        return Snippets(available=False, snippets={})
+    text: str | None = None
+    if (path / ".git").is_dir():
+        try:
+            text = await anyio.to_thread.run_sync(
+                ws.git.diff, path, f"origin/{pr.base_ref}", pr.head_sha
+            )
+        except GitError:
+            text = None
+    if text is None:
+        # no clone (API-only review, or deleted): the same diff from GitHub
+        account = doc.account or ws.store.read().active_account
+        target = RemoteTarget(pr.owner, pr.repo, pr.number, pr.head_sha, pr.base_ref)
+        try:
+            text = await RemoteRepo(
+                target, resolve_token(account).token if account else None
+            ).diff_text()
+        except GitHubError:
+            return Snippets(available=False, snippets={})
     parsed = parse_diff(text)
     out: dict[str, list[SnippetLine]] = {}
     for f in doc.files:
@@ -229,5 +246,6 @@ async def regenerate(
     """Run the agent again for the same PR; creates a new draft."""
     entry, doc, _ = load_review_draft(ws, review_id)
     instructions = body.instructions if body else None
+    api_only = body.api_only if body else False
     account = (body.account if body else None) or doc.account or ws.store.read().active_account
-    return start_review_run(ws, runs, runner_factory, entry.pr_url, account, instructions)
+    return start_review_run(ws, runs, runner_factory, entry.pr_url, account, instructions, api_only)

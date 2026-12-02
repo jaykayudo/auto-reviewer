@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
@@ -18,15 +19,29 @@ interface Props {
   invalidMessage: string;
   submitLabel: string;
   pending: boolean;
-  onSubmit: (url: string, instructions: string | undefined) => void;
+  /** An optional per-run switch (off every time the form appears). */
+  option?: { label: string; description: string };
+  onSubmit: (url: string, instructions: string | undefined, option: boolean) => void;
 }
 
 /** The centered "paste a link" box that starts a run. */
-export function UrlStart({ icon: Icon, title, description, placeholder, pattern, invalidMessage, submitLabel, pending, onSubmit }: Props) {
+export function UrlStart({
+  icon: Icon,
+  title,
+  description,
+  placeholder,
+  pattern,
+  invalidMessage,
+  submitLabel,
+  pending,
+  option,
+  onSubmit,
+}: Props) {
   const [url, setUrl] = useState("");
   const [touched, setTouched] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   const [instructions, setInstructions] = useState("");
+  const [optionOn, setOptionOn] = useState(false);
   const trimmed = url.trim();
   const valid = pattern.test(trimmed);
 
@@ -37,7 +52,7 @@ export function UrlStart({ icon: Icon, title, description, placeholder, pattern,
         onSubmit={(e) => {
           e.preventDefault();
           setTouched(true);
-          if (valid && !pending) onSubmit(trimmed, instructions.trim() || undefined);
+          if (valid && !pending) onSubmit(trimmed, instructions.trim() || undefined, optionOn);
         }}
       >
         <div className="mb-6 flex flex-col items-center text-center">
@@ -75,6 +90,16 @@ export function UrlStart({ icon: Icon, title, description, placeholder, pattern,
         <p id="start-url-error" role="alert" className="mt-2 min-h-5 text-xs text-destructive">
           {touched && trimmed && !valid ? invalidMessage : ""}
         </p>
+
+        {option && (
+          <label className="mb-3 flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5">
+            <Switch checked={optionOn} onCheckedChange={setOptionOn} className="mt-0.5" />
+            <span>
+              <span className="block text-sm font-medium">{option.label}</span>
+              <span className="block text-xs text-muted-foreground">{option.description}</span>
+            </span>
+          </label>
+        )}
 
         <button
           type="button"

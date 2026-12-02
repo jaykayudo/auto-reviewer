@@ -1,6 +1,6 @@
 """Helpers shared by tool modules: error translation and PR diff loading."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -91,6 +91,15 @@ class LoadedDiff:
 async def load_pr_diff(ctx: ServerContext, pr_url: str) -> LoadedDiff:
     """Parse the diff of a PR that has already been fetched into the local clone."""
     ref = pr(pr_url)
+    if ctx.remote is not None and ref.slug == ctx.remote.slug and ref.number == ctx.remote.number:
+        pull = await get_pull(ctx, ref)
+        try:
+            diff_text = await ctx.remote_repo().diff_text()
+        except GitHubError as e:
+            raise github_error(e) from e
+        globs = ctx.ws.store.get_settings().diff_exclude_globs
+        path = ctx.ws.project_path(ref.slug)  # not used for reading in remote mode
+        return LoadedDiff(ref, pull, path, ctx.remote.head_sha, parse_diff(diff_text, globs))
     path = ctx.project_dir(ref.slug)
     head_sha = await in_thread(ctx.ws.git.ref_sha, path, pr_ref(ref.number))
     if head_sha is None:
@@ -101,3 +110,16 @@ async def load_pr_diff(ctx: ServerContext, pr_url: str) -> LoadedDiff:
     globs = ctx.ws.store.get_settings().diff_exclude_globs
     return LoadedDiff(ref, pull, path, head_sha, parse_diff(diff_text, globs))
 
+
+async def remote_call[T](coro_fn: Callable[[], Awaitable[T]]) -> T:
+    """Run a RemoteRepo call, translating expected errors for the model."""
+    try:
+        return await coro_fn()
+    except GitHubError as e:
+        raise github_error(e) from e
+    except PathOutsideRepoError as e:
+        raise ToolError(str(e)) from e
+    except FileNotFoundError as e:
+        raise ToolError(f"File not found: {e.args[0] if e.args else e}") from e
+    except PermissionError as e:
+        raise ToolError(str(e)) from e

@@ -14,6 +14,7 @@ from app.mcp_server.tools.common import (
     in_thread,
     load_pr_diff,
     pr,
+    remote_call,
     repo,
 )
 
@@ -137,7 +138,13 @@ def register(mcp: MCPServer, ctx: ServerContext) -> None:
     ) -> str:
         """Read a file from the project's current checkout, with line numbers.
         Use start_line/end_line for large files."""
-        sl = await in_thread(git.read_file, ctx.project_dir(project), path, start_line, end_line)
+        if ctx.is_remote(project):
+            repo = ctx.remote_repo()
+            sl = await remote_call(lambda: repo.read_file(path, start_line, end_line))
+        else:
+            sl = await in_thread(
+                git.read_file, ctx.project_dir(project), path, start_line, end_line
+            )
         width = len(str(max(sl.end_line, 1)))
         body = "\n".join(
             f"{n:>{width}} | {line}"
@@ -150,6 +157,9 @@ def register(mcp: MCPServer, ctx: ServerContext) -> None:
     async def list_files(project: str, path: str = ".", depth: int = 2) -> list[str]:
         """List tracked files under `path`. Directories deeper than `depth` are
         collapsed into a trailing-slash entry."""
+        if ctx.is_remote(project):
+            repo = ctx.remote_repo()
+            return await remote_call(lambda: repo.list_files(path, max(1, depth)))
         return await in_thread(git.ls_files, ctx.project_dir(project), path, max(1, depth))
 
     @mcp.tool(annotations=READ_ONLY)
@@ -158,7 +168,12 @@ def register(mcp: MCPServer, ctx: ServerContext) -> None:
     ) -> list[dict[str, Any]]:
         """Search tracked files with `git grep` using a POSIX extended regex
         (no \\w or \\d: use [A-Za-z0-9_] and [0-9]). Optionally limit to a glob like
-        'src/**/*.py'."""
+        'src/**/*.py'. In an API-only review there is no local copy: the search uses
+        GitHub code search instead, which matches literal text only, covers the default
+        branch (not the PR's changes) and ignores `glob`."""
+        if ctx.is_remote(project):
+            repo = ctx.remote_repo()
+            return await remote_call(lambda: repo.search(pattern, min(max_results, 100)))
         matches = await in_thread(
             git.grep, ctx.project_dir(project), pattern, glob, min(max_results, 200)
         )
@@ -167,5 +182,9 @@ def register(mcp: MCPServer, ctx: ServerContext) -> None:
     @mcp.tool(annotations=READ_ONLY)
     async def git_log(project: str, path: str | None = None, limit: int = 20) -> list[dict]:
         """Recent commits of the current checkout, optionally for one file."""
-        entries = await in_thread(git.log, ctx.project_dir(project), path, min(limit, 100))
+        if ctx.is_remote(project):
+            repo = ctx.remote_repo()
+            entries = await remote_call(lambda: repo.log(path, min(limit, 100)))
+        else:
+            entries = await in_thread(git.log, ctx.project_dir(project), path, min(limit, 100))
         return [e.__dict__ for e in entries]

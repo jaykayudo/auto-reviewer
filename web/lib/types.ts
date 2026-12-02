@@ -116,6 +116,7 @@ export interface ReviewDocument {
   account: string | null;
   agent: { mode: string; name: string; model: string | null; usage: Record<string, unknown> | null } | null;
   instructions: string | null;
+  api_only: boolean;
   created_at: string;
   status: ItemStatus;
   general: { summary: string; suggested_event: ReviewEvent };

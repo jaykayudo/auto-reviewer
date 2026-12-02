@@ -45,6 +45,7 @@ from app.agents.acp_hardening import Hardening, hardening_for
 from app.agents.base import AgentError, AgentResult, AgentTask, has_submission
 from app.config import BACKEND_DIR
 from app.core.drafts import discard_run_drafts
+from app.core.remote_repo import ENV_VAR as REMOTE_ENV
 from app.core.workspace import Workspace
 from app.mcp_server.server import SERVER_NAME
 from app.runs.events import Emitter
@@ -142,6 +143,8 @@ class ACPRunner:
             env["AUTO_REVIEWER_ACCOUNT"] = task.account
         if api := os.environ.get("GITHUB_API_URL"):
             env["GITHUB_API_URL"] = api
+        if task.remote is not None:
+            env[REMOTE_ENV] = task.remote.to_env()
         return McpServerStdio(
             name=SERVER_NAME,
             command=sys.executable,

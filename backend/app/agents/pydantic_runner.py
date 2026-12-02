@@ -67,6 +67,7 @@ class PydanticAIRunner:
             run_id=task.run_id,
             fixed_account=task.account,
             agent=self.label,
+            remote=task.remote,
         )
         toolset = MCPToolset(create_server(ctx), tool_error_behavior="failed")
         agent = Agent(self.model, instructions=task.system_prompt, toolsets=[toolset])

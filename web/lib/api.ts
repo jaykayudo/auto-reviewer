@@ -102,8 +102,8 @@ export const api = {
     list: (filters: { project?: string; status?: ItemStatus } = {}) =>
       request<ReviewEntry[]>("GET", `/api/reviews${qs(filters)}`),
     get: (id: string) => request<ReviewDetail>("GET", `/api/reviews/${id}`),
-    start: (url: string, instructions?: string) =>
-      request<{ run_id: string }>("POST", "/api/reviews", { url, instructions }),
+    start: (url: string, instructions?: string, apiOnly = false) =>
+      request<{ run_id: string }>("POST", "/api/reviews", { url, instructions, api_only: apiOnly }),
     update: (id: string, patch: ReviewPatch) => request<ReviewDetail>("PUT", `/api/reviews/${id}`, patch),
     snippets: (id: string) => request<Snippets>("GET", `/api/reviews/${id}/snippets`),
     publish: (id: string, event?: ReviewEvent) =>
@@ -115,8 +115,12 @@ export const api = {
         moved_to_body: number;
         stale: boolean;
       }>("POST", `/api/reviews/${id}/publish`, { event }),
-    regenerate: (id: string, instructions?: string) =>
-      request<{ run_id: string }>("POST", `/api/reviews/${id}/regenerate`, { url: "", instructions }),
+    regenerate: (id: string, instructions?: string, apiOnly = false) =>
+      request<{ run_id: string }>("POST", `/api/reviews/${id}/regenerate`, {
+        url: "",
+        instructions,
+        api_only: apiOnly,
+      }),
   },
   issues: {
     list: (filters: { project?: string; status?: ItemStatus } = {}) =>
