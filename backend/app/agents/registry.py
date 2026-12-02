@@ -11,11 +11,12 @@ from app.config import ENV_FILE
 from app.core.models import AcpAgent, ApiProvider, AppSettings
 from app.core.workspace import Workspace
 
-# Commands that start each ACP agent (verified when the ACP runner lands, Phase 4).
+# Commands that start each ACP agent. Run through npx so no global install is
+# needed; the agent still uses its own login (subscription) or config.
 ACP_AGENT_COMMANDS: dict[AcpAgent, list[str]] = {
-    "claude-code": ["npx", "-y", "@zed-industries/claude-code-acp"],
-    "codex": ["npx", "-y", "@zed-industries/codex-acp"],
-    "gemini": ["gemini", "--experimental-acp"],
+    "claude-code": ["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
+    "codex": ["npx", "-y", "@agentclientprotocol/codex-acp"],
+    "gemini": ["npx", "-y", "@google/gemini-cli", "--acp"],
 }
 
 PROVIDER_KEYS: dict[ApiProvider, str] = {
@@ -106,6 +107,9 @@ def get_runner(ws: Workspace, settings: AppSettings | None = None) -> AgentRunne
         model = build_model(settings.api_provider, settings.api_model)
         label = f"api:{settings.api_provider}:{settings.api_model}"
         return PydanticAIRunner(ws, model, label)
-    raise AgentError(
-        "ACP mode isn't available yet (Phase 4). Switch Settings to API-key mode for now."
-    )
+    from app.agents.acp_runner import ACPRunner
+
+    command = acp_command(settings)
+    if shutil.which(command[0]) is None:
+        raise AgentError(f"{command[0]!r} is not installed or not on PATH (needed for ACP mode)")
+    return ACPRunner(ws, settings.acp_agent, command)
