@@ -37,6 +37,22 @@ make dev                      # backend on :8000, web on :3000
 
 Other targets: `make backend`, `make web`, `make test`, `make lint`, `make format`.
 
+## Agents
+
+Choose the agent in Settings.
+
+**ACP mode (default)** drives an external coding agent with its own login, so no API key is needed. It runs through `npx`, so Node 20+ is required. Log in once with the agent's own CLI:
+
+| Agent | Package | Login |
+|---|---|---|
+| Claude Code | `@agentclientprotocol/claude-agent-acp` | your Claude Code login (run `claude` once) |
+| Codex | `@agentclientprotocol/codex-acp` | `codex login` (ChatGPT) |
+| Gemini CLI | `@google/gemini-cli --acp` | run `gemini` once and sign in with Google |
+
+The agent gets read-only access: edits, shell commands and web fetches are refused, and agent config files in the checked-out PR (`.claude/`, `.mcp.json`, `.gemini/`, `.codex/`) are removed before it starts. Neither GitHub tokens nor LLM API keys are passed to it.
+
+**API-key mode** uses Pydantic AI with a key from `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `GEMINI_API_KEY`).
+
 ## Use the MCP server as an addon
 
 The tools the app's agents use are also available to any MCP client (Claude Code, Claude Desktop, …). Standalone, the server runs in the **addon** profile: all tools, including clone/checkout and `post_review` / `post_issue_comment`, acting as the active account from Settings (or `AUTO_REVIEWER_ACCOUNT`). Drafts it creates show up in the web app's history.
