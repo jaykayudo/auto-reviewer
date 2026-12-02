@@ -1,0 +1,31 @@
+Review this pull request: {{ pr_url }}
+
+- Repository: {{ owner }}/{{ repo }} (project `{{ project }}`, checked out at the PR head `{{ head_sha[:12] }}`)
+- Title: {{ title }}
+- Author: {{ author or "unknown" }}
+- Branches: `{{ base_ref }}` ← `{{ head_ref }}`
+{% if state != "open" %}- Note: this PR is **{{ state }}**.
+{% endif %}
+<pr_description>
+{{ body or "(no description)" }}
+</pr_description>
+
+## Changed files
+
+{% for f in files -%}
+- `{{ f.path }}` ({{ f.status }}{% if f.old_path %} from `{{ f.old_path }}`{% endif %}, +{{ f.additions }} -{{ f.deletions }}{% if f.is_binary %}, binary{% endif %}){% if f.excluded %} (generated/lockfile, skip unless relevant){% endif %}
+{% endfor %}
+{% if diff %}
+## Annotated diff
+
+{{ diff }}
+{% else %}
+The diff is too large to include ({{ diff_chars }} characters). Fetch it per file with
+`get_pr_diff(pr_url, path=...)`, starting with the most important files.
+{% endif %}
+{% if instructions %}
+## Extra instructions from the user
+
+{{ instructions }}
+{% endif %}
+Investigate as needed with the tools, then call `submit_review`.
