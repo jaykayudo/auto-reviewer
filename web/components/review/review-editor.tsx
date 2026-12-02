@@ -4,8 +4,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftIcon,
   CheckIcon,
-  CircleAlertIcon,
-  CloudIcon,
   ExternalLinkIcon,
   FileCodeIcon,
   LinkIcon,
@@ -15,12 +13,13 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { use, useCallback, useEffect, useRef, useState } from "react";
+import { use, useCallback, useState } from "react";
 import { toast } from "sonner";
 
 import { Markdown } from "@/components/markdown";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import { EditorSkeleton } from "@/components/review/editor-skeleton";
+import { SaveIndicator } from "@/components/save-indicator";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -37,6 +36,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useAccounts, useReview, useReviewSnippets } from "@/hooks/queries";
+import { useAutosave } from "@/hooks/use-autosave";
 import { ApiError, api, type ReviewPatch, type SnippetLine } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import type { InlineComment, ReviewDocument, ReviewEvent, Severity } from "@/lib/types";
@@ -83,51 +83,6 @@ const toPatch = (d: Draft): ReviewPatch => ({
   suggested_event: d.suggested_event,
   files: d.files.map((f) => ({ path: f.path, summary: f.summary, comments: f.comments })),
 });
-
-type SaveState = "saved" | "saving" | "error";
-
-/** Debounced autosave. `flush` saves any pending edit right away (before sending). */
-function useAutosave(id: string) {
-  const [state, setState] = useState<SaveState>("saved");
-  const latest = useRef<Draft | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const chain = useRef<Promise<void>>(Promise.resolve());
-
-  const flush = useCallback(async () => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-    const draft = latest.current;
-    latest.current = null;
-    if (draft) {
-      chain.current = chain.current.then(async () => {
-        try {
-          await api.reviews.update(id, toPatch(draft));
-          setState(latest.current ? "saving" : "saved");
-        } catch (e) {
-          setState("error");
-          toast.error(`Couldn't save: ${(e as Error).message}`);
-          throw e;
-        }
-      });
-    }
-    await chain.current;
-  }, [id]);
-
-  const schedule = useCallback(
-    (draft: Draft) => {
-      latest.current = draft;
-      setState("saving");
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => void flush().catch(() => {}), 700);
-    },
-    [flush],
-  );
-
-  // save anything pending when leaving the page
-  useEffect(() => () => void flush().catch(() => {}), [flush]);
-
-  return { state, schedule, flush };
-}
 
 // ── small pieces ─────────────────────────────────────────────────────────────
 
@@ -310,7 +265,8 @@ function ReviewEditor({ id }: { id: string }) {
 function Editor({ doc }: { doc: ReviewDocument }) {
   const qc = useQueryClient();
   const [draft, setDraft] = useState(() => toDraft(doc));
-  const { state: saveState, schedule, flush } = useAutosave(doc.id);
+  const saveDraft = useCallback((d: Draft) => api.reviews.update(doc.id, toPatch(d)), [doc.id]);
+  const { state: saveState, schedule, flush } = useAutosave(saveDraft);
   const { data: snippets } = useReviewSnippets(doc.id);
   const { data: accounts } = useAccounts();
   const [confirmSend, setConfirmSend] = useState(false);
@@ -523,19 +479,7 @@ function Editor({ doc }: { doc: ReviewDocument }) {
             <span className="text-sm text-muted-foreground">Published drafts are locked. Regenerate to start a new one.</span>
           ) : (
             <span className="flex items-center gap-2 text-xs text-muted-foreground" aria-live="polite">
-              {saveState === "saving" ? (
-                <>
-                  <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden /> Saving…
-                </>
-              ) : saveState === "error" ? (
-                <>
-                  <CircleAlertIcon className="size-3.5 text-destructive" aria-hidden /> Not saved
-                </>
-              ) : (
-                <>
-                  <CloudIcon className="size-3.5" aria-hidden /> Saved
-                </>
-              )}
+              <SaveIndicator state={saveState} />
               <span aria-hidden>·</span>
               {included} of {total} inline comments included
             </span>
