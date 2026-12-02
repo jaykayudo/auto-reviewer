@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from app.core.workspace import Workspace
 from app.runs.events import Emitter
 
 
@@ -40,3 +41,10 @@ class AgentRunner(Protocol):
         Cancellation arrives as ``asyncio.CancelledError``; implementations must clean
         up (stop subprocesses, cancel sessions) and re-raise."""
         ...
+
+
+def has_submission(ws: Workspace, task: AgentTask) -> bool:
+    """Whether the agent's submit tool saved a draft for this run."""
+    if task.kind == "review":
+        return ws.store.find_review_by_run(task.run_id) is not None
+    return ws.store.find_issue_comment_by_run(task.run_id) is not None

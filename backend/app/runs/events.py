@@ -16,6 +16,8 @@ EventType = Literal[
     "precheck",
     "agent.message",
     "agent.thought",
+    "agent.plan",
+    "notice",
     "tool.call",
     "tool.result",
     "run.completed",

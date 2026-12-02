@@ -55,6 +55,11 @@ class Printer:
                 print(f"  {GREEN}✓{RESET} {d['label']} {DIM}{extra}{RESET}")
             case "step.failed":
                 print(f"  {RED}✗ {d['label']}: {d['error']}{RESET}")
+            case "notice":
+                print(f"  ⚠ {d['text']}")
+            case "agent.plan":
+                for e in d.get("entries", []):
+                    print(f"  {DIM}[{e['status']}] {e['content']}{RESET}")
             case "precheck":
                 for w in d.get("warnings", []):
                     print(f"  ⚠ {w}")

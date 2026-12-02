@@ -28,19 +28,13 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 
-from app.agents.base import AgentError, AgentResult, AgentTask
+from app.agents.base import AgentError, AgentResult, AgentTask, has_submission
 from app.core.workspace import Workspace
 from app.mcp_server.context import ServerContext
 from app.mcp_server.server import create_server
 from app.runs.events import Emitter
 
 RESULT_PREVIEW_CHARS = 400
-
-
-def has_submission(ws: Workspace, task: AgentTask) -> bool:
-    if task.kind == "review":
-        return ws.store.find_review_by_run(task.run_id) is not None
-    return ws.store.find_issue_comment_by_run(task.run_id) is not None
 
 
 def _preview(content: Any) -> str:
